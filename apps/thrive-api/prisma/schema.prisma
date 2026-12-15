@@ -1,0 +1,147 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Onboarding steps, in order. See src/lib/onboarding.ts.
+enum Step {
+  connect_facebook
+  pick_assets
+  business
+  budget
+  setting_up
+  ready
+}
+
+enum LookupStatus {
+  queued
+  running
+  found
+  nothing_found
+  failed
+}
+
+enum PlaceSource {
+  lookup
+  user
+}
+
+enum ContactChannel {
+  whatsapp
+  sms
+  phone
+  email
+}
+
+model User {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  name        String?
+  step        Step      @default(connect_facebook)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lastLoginAt DateTime?
+
+  magicLinks      MagicLink[]
+  metaConnection  MetaConnection?
+  business        Business?
+  supportRequests SupportRequest[]
+}
+
+model MagicLink {
+  id        String    @id @default(cuid())
+  email     String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  userId    String?
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+}
+
+model MetaConnection {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metaUserId     String
+  /// AES-256-GCM encrypted long-lived user token (see src/lib/crypto.ts)
+  accessTokenEnc String
+  tokenExpiresAt DateTime?
+  scopes         String[]
+  adAccountId    String?
+  adAccountName  String?
+  pageId         String?
+  pageName       String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Business {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  phone       String?
+  /// Free text the owner typed in "What did we miss?"
+  userNotes   String?
+  /// Daily ad budget chosen in the budget step
+  dailyBudgetCents Int?
+  currency    String   @default("USD")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  places  Place[]
+  lookups Lookup[]
+}
+
+model Place {
+  id         String      @id @default(cuid())
+  businessId String
+  business   Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  /// e.g. website, doordash, google_maps, instagram, whatsapp, phone
+  kind       String
+  label      String
+  url        String?
+  source     PlaceSource
+  confirmed  Boolean     @default(false)
+  createdAt  DateTime    @default(now())
+
+  @@index([businessId])
+}
+
+model Lookup {
+  id          String       @id @default(cuid())
+  businessId  String
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status      LookupStatus @default(queued)
+  attempt     Int          @default(1)
+  query       String
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+model SupportRequest {
+  id        String         @id @default(cuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  channel   ContactChannel
+  /// Phone number in E.164 (whatsapp/sms/phone) or an email address
+  contact   String
+  note      String?
+  /// Step the user was on when they asked for help
+  step      Step
+  handledAt DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId])
+}
