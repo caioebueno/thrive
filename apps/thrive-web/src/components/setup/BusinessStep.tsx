@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "@/lib/api";
-import { STEP_PATH, useMe, type Me } from "@/lib/session";
+import { api, load, preload } from "@/lib/api";
+import { rememberStep, STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
 import { AlertCircle, ArrowLeft, Check, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
+import { StepLoading } from "./StepLoading";
 
 interface CheckLine {
   key: string;
@@ -51,11 +52,13 @@ export function BusinessStep() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [places, setPlaces] = useState<Place[]>([]);
   const [pollError, setPollError] = useState<string | null>(null);
+  // True after a search starts here; false when resuming one, which shows the placeholder until its state arrives.
+  const [justStarted, setJustStarted] = useState(false);
 
   // Resume: what they typed and the latest lookup, if any.
   useEffect(() => {
     if (!me) return;
-    void api<{ business: { name: string; presence: string | null } | null; lookup_id: string | null }>("/v1/business").then((res) => {
+    void load<{ business: { name: string; presence: string | null } | null; lookup_id: string | null }>("/v1/business").then((res) => {
       if (res.ok && res.data.business) {
         setName(res.data.business.name);
         setPresence(res.data.business.presence ?? "");
@@ -96,16 +99,22 @@ export function BusinessStep() {
     };
   }, [lookupId, poll]);
 
+  // Fetch the next screen's code now, so Looks right opens it straight away.
+  useEffect(() => router.prefetch(STEP_PATH.budget), [router]);
+
   const started = (id: string) => {
+    setJustStarted(true);
     setLookup(null);
     setLookupId(id);
   };
 
-  if (!me || !ready) return null;
+  if (!me || !ready) return <StepLoading />;
 
   if (!lookupId) {
     return <InputView name={name} presence={presence} setName={setName} setPresence={setPresence} onStarted={started} me={me} />;
   }
+
+  if (!lookup && !justStarted && !pollError) return <StepLoading />;
 
   if (!lookup || lookup.status === "running") {
     return <SearchView lookup={lookup} error={pollError} />;
@@ -202,8 +211,11 @@ function InputView({
   const goBack = async () => {
     if (busy) return;
     setBusy("back");
-    const res = await api<{ step: keyof typeof STEP_PATH }>("/v1/setup/back", { method: "POST" });
-    if (res.ok) return router.push(STEP_PATH[res.data.step]);
+    const res = await api<{ step: Step }>("/v1/setup/back", { method: "POST" });
+    if (res.ok) {
+      rememberStep(res.data.step);
+      return router.push(STEP_PATH[res.data.step]);
+    }
     setBusy(null);
     setErrors({ page: res.error.message });
   };
@@ -345,7 +357,11 @@ function PlacesView({
       method: "PUT",
       body: { places: places.map((p) => ({ id: p.id, checked: p.checked })) },
     });
-    if (res.ok) return router.push(STEP_PATH.budget);
+    if (res.ok) {
+      rememberStep("budget");
+      preload("/v1/budget");
+      return router.push(STEP_PATH.budget);
+    }
     setBusy(false);
     if (res.error.code === "wrong_step") router.replace(STEP_PATH[me.onboarding.step]);
     else setError(res.error.message);
@@ -382,27 +398,50 @@ function PlacesView({
             </li>
           ))}
         </ul>
-        {adding ? (
-          <MissedPanel
-            label="What did we miss?"
-            placeholder="For example: we also sell at the Saturday farmers market."
-            lookupId={lookupId}
-            onCancel={() => setAdding(false)}
-            onStarted={onStarted}
-            onAdded={(place) => {
-              setAdding(false);
-              setPlaces(places.some((p) => p.id === place.id) ? places.map((p) => (p.id === place.id ? place : p)) : [...places, place]);
+        {/* The link and "Looks right" keep their space while the box is open, so nothing on the page moves. */}
+        <div className={s.addArea} data-open={adding || undefined}>
+          <button
+            type="button"
+            className={`${a.link} ${s.addLink}`}
+            onClick={() => {
+              setError(null);
+              setAdding(true);
             }}
-          />
-        ) : (
-          <button type="button" className={`${a.link} ${s.addLink}`} onClick={() => setAdding(true)}>
+            style={adding ? { visibility: "hidden" } : undefined}
+            aria-hidden={adding || undefined}
+            tabIndex={adding ? -1 : undefined}
+          >
             + Add a place we missed
           </button>
-        )}
-        {error && <ErrorLine message={error} />}
-        <button type="button" className={a.primary} onClick={save} aria-busy={busy}>
-          <BusyLabel busy={busy} idle="Looks right" working="Saving…" />
-        </button>
+          {!adding && error && <ErrorLine message={error} />}
+          <button
+            type="button"
+            className={a.primary}
+            onClick={save}
+            aria-busy={busy}
+            style={adding ? { visibility: "hidden" } : undefined}
+            aria-hidden={adding || undefined}
+            tabIndex={adding ? -1 : undefined}
+          >
+            <BusyLabel busy={busy} idle="Looks right" working="Saving…" />
+          </button>
+          {adding && (
+            <div className={s.addOverlay}>
+              <MissedPanel
+                label="What did we miss?"
+                placeholder="For example: we also sell at the Saturday farmers market."
+                lookupId={lookupId}
+                onCancel={() => setAdding(false)}
+                onStarted={onStarted}
+                overlay
+                onAdded={(place) => {
+                  setAdding(false);
+                  setPlaces(places.some((p) => p.id === place.id) ? places.map((p) => (p.id === place.id ? place : p)) : [...places, place]);
+                }}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </>
   );
@@ -418,6 +457,7 @@ function MissedPanel({
   onCancel,
   tall,
   primary,
+  overlay,
 }: {
   label: string;
   placeholder: string;
@@ -427,6 +467,8 @@ function MissedPanel({
   onCancel?: () => void;
   tall?: boolean;
   primary?: boolean;
+  /** Drawn over "Where you sell": no top padding, shorter box, filled Search button. */
+  overlay?: boolean;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -455,13 +497,13 @@ function MissedPanel({
   };
 
   return (
-    <form className={a.fields} style={{ gap: 8, paddingTop: primary ? 0 : 12 }} onSubmit={submit} noValidate>
+    <form className={a.fields} style={{ gap: 8, paddingTop: primary || overlay ? 0 : 12 }} onSubmit={submit} noValidate>
       <label className={a.label} htmlFor="missed">
         {label}
       </label>
       <textarea
         id="missed"
-        className={`${s.textarea} ${tall ? s.tall : ""}`}
+        className={`${s.textarea} ${tall ? s.tall : ""} ${overlay ? s.short : ""}`}
         value={text}
         placeholder={placeholder}
         maxLength={500}
@@ -484,7 +526,7 @@ function MissedPanel({
         </button>
       ) : (
         <div className={s.inlineActions}>
-          <button type="submit" className={s.outline} aria-busy={busy}>
+          <button type="submit" className={overlay ? s.pill : s.outline} aria-busy={busy}>
             <BusyLabel busy={busy} idle={idle} working={working} />
           </button>
           {onCancel && (

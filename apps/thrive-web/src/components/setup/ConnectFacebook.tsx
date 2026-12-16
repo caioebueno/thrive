@@ -6,6 +6,7 @@ import { startFacebookConnect, useMe } from "@/lib/session";
 import { AlertCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
+import { StepLoading } from "./StepLoading";
 
 /** Why GET /v1/facebook/callback sent the person back here. */
 export type ConnectReason = "denied" | "missing_permissions" | "meta_error" | "expired";
@@ -47,7 +48,7 @@ export function ConnectFacebook({ reason }: { reason?: ConnectReason }) {
     }
   };
 
-  if (!me) return null;
+  if (!me) return <StepLoading />;
 
   const failed = reason ? FAILED[reason] : null;
 

@@ -22,24 +22,37 @@ export const STEP_PATH: Record<Step, string> = {
   ready: "/",
 };
 
+// The last /v1/me answer, kept across setup screens so the next one can show at once.
+let cachedMe: Me | null = null;
+
+/** Call after the server moved the step (Continue, Back), before navigating. */
+export function rememberStep(step: Step): void {
+  if (cachedMe) cachedMe = { ...cachedMe, onboarding: { step, can_go_back: step === "business" || step === "budget" } };
+}
+
 /**
  * Loads GET /v1/me. Sends a logged-out visitor to Log in, and someone on another step to that step's screen.
- * Returns null until the screen may show.
+ * Returns null until the screen may show. When an earlier screen already loaded it, returns that at once
+ * and checks again in the background.
  */
 export function useMe(allowed: (step: Step) => boolean): Me | null {
   const router = useRouter();
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMe] = useState<Me | null>(() => (cachedMe && allowed(cachedMe.onboarding.step) ? cachedMe : null));
 
   useEffect(() => {
     let live = true;
     api<Me>("/v1/me").then((res) => {
       if (!live) return;
       if (!res.ok) {
+        cachedMe = null;
         router.replace("/login?error=not_signed_in");
-      } else if (!allowed(res.data.onboarding.step)) {
+        return;
+      }
+      cachedMe = res.data;
+      if (!allowed(res.data.onboarding.step)) {
         router.replace(STEP_PATH[res.data.onboarding.step]);
       } else {
-        setMe(res.data);
+        setMe((prev) => (prev && sameMe(prev, res.data) ? prev : res.data));
       }
     });
     return () => {
@@ -50,6 +63,15 @@ export function useMe(allowed: (step: Step) => boolean): Me | null {
   }, [router]);
 
   return me;
+}
+
+function sameMe(a: Me, b: Me): boolean {
+  return (
+    a.user.id === b.user.id &&
+    a.onboarding.step === b.onboarding.step &&
+    a.onboarding.can_go_back === b.onboarding.can_go_back &&
+    a.business?.name === b.business?.name
+  );
 }
 
 /** Starts Facebook Login: asks thrive-api for the URL, then leaves for Facebook. Returns an error message on failure. */

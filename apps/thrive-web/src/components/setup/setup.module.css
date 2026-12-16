@@ -766,3 +766,100 @@ button.outline {
 .step[data-done] .stepNum {
   color: var(--green);
 }
+
+/* "+ Add a place we missed" and "Looks right": the add box opens on top of them */
+.addArea {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.addOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  background: var(--paper);
+}
+
+/* On phones the open box runs past "Looks right"; make room so it doesn't sit on the footer. */
+@media (max-width: 480px) {
+  .addArea[data-open] {
+    padding-bottom: 80px;
+  }
+}
+
+.short,
+.short:focus,
+.short[aria-invalid="true"] {
+  min-height: 72px;
+  height: 72px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  resize: none;
+}
+
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 40px;
+  padding: 0 20px;
+  border: 1px solid var(--green);
+  border-radius: 20px;
+  background: var(--green);
+  color: var(--on-green);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+@media (hover: hover) {
+  .pill:hover:not([aria-busy="true"]) {
+    background: var(--green-hover);
+    border-color: var(--green-hover);
+  }
+}
+
+.pill:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.pill[aria-busy="true"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+/* StepLoading: quiet blocks where the screen will be */
+.skel {
+  background: var(--hairline);
+  border-radius: var(--radius-field);
+  opacity: 0.6;
+}
+
+.skelTitle {
+  width: 70%;
+  height: 48px;
+  margin-bottom: 12px;
+}
+
+.skelLead {
+  width: 90%;
+  height: 24px;
+  margin-bottom: var(--space-4);
+}
+
+.skelField {
+  height: 64px;
+}
+
+.skelButton {
+  height: var(--button-height);
+  border-radius: var(--radius-full);
+}

@@ -1,3 +1,6 @@
+"use client";
+
+import { usePathname } from "next/navigation";
 import { Check } from "../icons";
 import s from "./setup.module.css";
 
@@ -6,6 +9,20 @@ const STEPS = [
   { title: "Your business", sub: "We look you up online" },
   { title: "Set a budget", sub: "The most you’ll spend a week" },
 ];
+
+/** Which step each setup screen belongs to. */
+const STEP_OF_PATH: Record<string, 1 | 2 | 3> = {
+  "/setup/connect": 1,
+  "/setup/pick": 1,
+  "/setup/business": 2,
+  "/setup/budget": 3,
+};
+
+/** The step list for the screen being shown. */
+export function CurrentSetupSteps() {
+  const path = usePathname();
+  return <SetupSteps current={STEP_OF_PATH[path] ?? 1} />;
+}
 
 /** Right side of every setup screen. `current` is 1, 2 or 3. */
 export function SetupSteps({ current }: { current: 1 | 2 | 3 }) {
