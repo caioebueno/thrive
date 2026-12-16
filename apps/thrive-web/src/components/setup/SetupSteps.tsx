@@ -11,11 +11,13 @@ const STEPS = [
 ];
 
 /** Which step each setup screen belongs to. */
-const STEP_OF_PATH: Record<string, 1 | 2 | 3> = {
+const STEP_OF_PATH: Record<string, 1 | 2 | 3 | 4> = {
   "/setup/connect": 1,
   "/setup/pick": 1,
   "/setup/business": 2,
   "/setup/budget": 3,
+  // Every step done.
+  "/setup/setting-up": 4,
 };
 
 /** The step list for the screen being shown. */
@@ -24,8 +26,8 @@ export function CurrentSetupSteps() {
   return <SetupSteps current={STEP_OF_PATH[path] ?? 1} />;
 }
 
-/** Right side of every setup screen. `current` is 1, 2 or 3. */
-export function SetupSteps({ current }: { current: 1 | 2 | 3 }) {
+/** Right side of every setup screen. `current` is 1, 2 or 3, or 4 once all are done. */
+export function SetupSteps({ current }: { current: 1 | 2 | 3 | 4 }) {
   return (
     <div className={s.steps}>
       <p className={`serif ${s.stepsTitle}`}>A few steps from you. We handle the rest.</p>

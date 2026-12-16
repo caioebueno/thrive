@@ -52,7 +52,8 @@ async function main(): Promise<void> {
   const { prismaBusinessStore } = await import("./lib/businessStore.js");
   const { safeFetcher } = await import("./lib/safeFetch.js");
   const { claudeSearcher } = await import("./lib/placeSearch.js");
-  const { startLookupWorker } = await import("./jobs/queue.js");
+  const { startLookupWorker, startSetupWorker } = await import("./jobs/queue.js");
+  const { prismaSetupStore } = await import("./lib/setupStore.js");
   const e = env();
   const db = new PrismaClient();
   const business = prismaBusinessStore(db);
@@ -65,21 +66,41 @@ async function main(): Promise<void> {
   const { DEFAULT_LIMITS } = await import("./lib/crawl.js");
   const limits = { ...DEFAULT_LIMITS, costCapMicros: Math.round(e.LOOKUP_COST_CAP_USD * 1e6) };
   const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher, limits });
+  const store = prismaStore(db);
+  const mailer = e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null;
+  const metaClient =
+    e.META_APP_ID && e.META_APP_SECRET
+      ? graphClient({ appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, version: e.META_GRAPH_VERSION })
+      : null;
+  const webUrl = e.WEB_URL.replace(/\/$/, "");
+  const setup = prismaSetupStore(db);
+  const setups = startSetupWorker(e.REDIS_URL, {
+    setup,
+    auth: store,
+    business,
+    meta: metaClient,
+    tokenKey: e.TOKEN_ENC_KEY,
+    mailer,
+    webUrl,
+    createPausedCampaign: e.SETUP_CREATE_PAUSED_CAMPAIGN,
+  });
   const app = await buildServer({
     sessionSecret: e.SESSION_SECRET,
     logger: true,
     deps: {
-      store: prismaStore(db),
-      mailer: e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null,
-      webUrl: e.WEB_URL.replace(/\/$/, ""),
+      store,
+      mailer,
+      webUrl,
+      setup,
+      setups,
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,
       fetchPage,
       meta:
-        e.META_APP_ID && e.META_APP_SECRET && e.META_CONFIG_ID
+        metaClient && e.META_APP_ID && e.META_CONFIG_ID
           ? {
-              client: graphClient({ appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, version: e.META_GRAPH_VERSION }),
+              client: metaClient,
               appId: e.META_APP_ID,
               configId: e.META_CONFIG_ID,
               graphVersion: e.META_GRAPH_VERSION,
@@ -88,8 +109,10 @@ async function main(): Promise<void> {
     },
   });
   lookups.attachLogger(app.log);
+  setups.attachLogger(app.log);
   app.addHook("onClose", async () => {
     await lookups.close();
+    await setups.close();
     await db.$disconnect();
   });
   await app.listen({ port: e.PORT, host: "0.0.0.0" });

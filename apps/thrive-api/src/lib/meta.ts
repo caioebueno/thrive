@@ -64,7 +64,18 @@ export interface MetaClient {
   minDailyBudget(token: string, adAccountId: string): Promise<number | null>;
   /** Removes Thrive's access in Facebook. */
   revoke(token: string): Promise<void>;
+  /**
+   * Makes an empty campaign on the ad account, PAUSED, with no budget, ad sets or ads, so it can't spend.
+   * Returns its id. Only called when SETUP_CREATE_PAUSED_CAMPAIGN is on.
+   */
+  createPausedCampaign(token: string, adAccountId: string, name: string): Promise<string>;
 }
+
+/** Setup's campaign: paused, and never given a budget here. */
+export const PAUSED_CAMPAIGN = {
+  objective: "OUTCOME_SALES",
+  status: "PAUSED",
+} as const;
 
 /** A failed Graph call. `expired` is true when the token no longer works and the person must connect again. */
 export class MetaError extends Error {
@@ -208,6 +219,23 @@ export function graphClient(opts: { appId: string; appSecret: string; version: s
 
     async revoke(token) {
       await call("me/permissions", { access_token: token }, "DELETE");
+    },
+
+    async createPausedCampaign(token, adAccountId, name) {
+      const res = await call<{ id: string }>(
+        `${adAccountId}/campaigns`,
+        {
+          name,
+          objective: PAUSED_CAMPAIGN.objective,
+          status: PAUSED_CAMPAIGN.status,
+          special_ad_categories: "[]",
+          // Budgets would live on ad sets, and setup makes none.
+          is_adset_budget_sharing_enabled: "false",
+          access_token: token,
+        },
+        "POST",
+      );
+      return res.id;
     },
   };
 }

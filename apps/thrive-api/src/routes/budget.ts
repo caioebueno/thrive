@@ -5,6 +5,7 @@ import { ApiError } from "../lib/errors.js";
 import { requireStep, type Step } from "../lib/onboarding.js";
 import { requireUserId } from "../lib/session.js";
 import { BudgetBody } from "../schemas.js";
+import { startSetup } from "./setup.js";
 
 const FIELD = "weekly_amount_cents";
 
@@ -84,6 +85,7 @@ export const budgetRoutes: FastifyPluginAsync = async (app) => {
 
     await biz.saveBudget(userId, { weeklyCents: amount, currency, requestKey: key, at: now() });
     await store.setStep(userId, "setting_up");
+    await startSetup(app, userId, req.log);
     return { weekly_amount_cents: amount, currency, step: "setting_up" as const };
   });
 };
