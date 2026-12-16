@@ -1,6 +1,9 @@
 import type { Mailer } from "./lib/email.js";
 import type { MetaClient } from "./lib/meta.js";
 import type { AuthStore } from "./lib/store.js";
+import type { BusinessStore } from "./lib/businessStore.js";
+import type { PageFetcher } from "./lib/safeFetch.js";
+import type { LookupQueue } from "./jobs/lookup.worker.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -13,6 +16,11 @@ export interface AppDeps {
   meta: { client: MetaClient; appId: string; configId: string; graphVersion: string } | null;
   /** 64 hex chars; encrypts Meta tokens at rest. */
   tokenKey: string;
+  business: BusinessStore;
+  /** Runs business lookups (BullMQ in production). */
+  lookups: LookupQueue;
+  /** Loads pages owners paste in "Add a place", refusing private addresses. */
+  fetchPage: PageFetcher;
   now?: () => Date;
 }
 

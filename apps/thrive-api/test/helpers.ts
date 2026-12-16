@@ -4,6 +4,11 @@ import type { Step } from "../src/lib/onboarding.js";
 import type { MetaAdAccount, MetaClient, MetaPage } from "../src/lib/meta.js";
 import type { AuthStore, ConnectionRecord, LinkRecord, MeRecord } from "../src/lib/store.js";
 import { buildServer } from "../src/server.js";
+import type { BusinessRecord, BusinessStore, LookupRecord, PlaceRecord } from "../src/lib/businessStore.js";
+import type { Candidate } from "../src/lib/channels.js";
+import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
+import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
+import { inlineQueue } from "../src/jobs/lookup.worker.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -129,12 +134,155 @@ export function fakeMeta() {
   return { client, state };
 }
 
-export async function testApp(overrides: Partial<AppDeps> = {}) {
+/** In-memory BusinessStore with the same rules as the Prisma one. */
+export function memoryBusinessStore(clock: () => Date) {
+  const businesses = new Map<string, BusinessRecord>();
+  const lookups = new Map<string, LookupRecord & { usage?: unknown; costMicros?: number; error?: string | null }>();
+  const places = new Map<string, (PlaceRecord & { businessId: string; confirmed: boolean })[]>();
+  const support: { userId: string; reason: string; contact: string }[] = [];
+  let seq = 0;
+  const byBusiness = (id: string) => places.get(id) ?? places.set(id, []).get(id)!;
+  const store: BusinessStore = {
+    async getBusiness(userId) {
+      return businesses.get(userId) ?? null;
+    },
+    async saveBusiness(userId, b) {
+      const prev = businesses.get(userId);
+      const next = { id: prev?.id ?? `b${++seq}`, userId, name: b.name, presence: b.presence };
+      if (prev && (prev.name !== b.name || prev.presence !== b.presence)) places.set(prev.id, []);
+      businesses.set(userId, next);
+      return next;
+    },
+    async createLookup(businessId, l) {
+      const userId = [...businesses.values()].find((b) => b.id === businessId)!.userId;
+      const row = { id: `lk${++seq}`, businessId, userId, status: "queued" as const, ...l, createdAt: clock() };
+      lookups.set(row.id, row);
+      return { ...row, checks: l.checks.map((c) => ({ ...c })) };
+    },
+    async getLookup(id) {
+      const l = lookups.get(id);
+      return l ? { ...l, checks: l.checks.map((c) => ({ ...c })) } : null;
+    },
+    async latestLookup(businessId) {
+      const all = [...lookups.values()].filter((l) => l.businessId === businessId);
+      return all.at(-1) ?? null;
+    },
+    async lookupsSince(businessId, since) {
+      return [...lookups.values()].filter((l) => l.businessId === businessId && l.createdAt >= since).length;
+    },
+    async updateLookup(id, patch) {
+      const l = lookups.get(id)!;
+      Object.assign(l, patch, patch.checks ? { checks: patch.checks.map((c) => ({ ...c })) } : {});
+    },
+    async listPlaces(businessId) {
+      return byBusiness(businessId).map(({ businessId: _b, confirmed: _c, ...p }) => ({ ...p }));
+    },
+    async addPlaces(businessId, lookupId, list: Candidate[]) {
+      const rows = list.map((p) => ({
+        id: `pl${++seq}`,
+        businessId,
+        kind: p.kind,
+        name: p.name,
+        label: p.label,
+        url: p.url ?? null,
+        phone: p.phone ?? null,
+        source: (lookupId ? "lookup" : "user") as PlaceRecord["source"],
+        confidence: p.confidence,
+        checked: p.checked ?? p.confidence !== "low",
+        confirmed: false,
+      }));
+      byBusiness(businessId).push(...rows);
+      return rows.map(({ businessId: _b, confirmed: _c, ...p }) => ({ ...p }));
+    },
+    async setChecked(businessId, list) {
+      for (const { id, checked } of list) {
+        const p = byBusiness(businessId).find((x) => x.id === id);
+        if (p) p.checked = checked;
+      }
+    },
+    async confirmPlaces(businessId) {
+      let n = 0;
+      for (const p of byBusiness(businessId)) {
+        p.confirmed = p.checked;
+        if (p.checked) n++;
+      }
+      return n;
+    },
+    async createSupportRequest(r) {
+      support.push(r);
+      return { id: `sr${support.length}` };
+    },
+  };
+  return { store, businesses, lookups, places, support };
+}
+
+/** Pages by URL; anything else fails like a dead site. */
+export function fakeWeb(pages: Record<string, Partial<FetchedPage>> = {}) {
+  const requested: string[] = [];
+  const fetchPage: PageFetcher = async (url) => {
+    requested.push(url);
+    const hit = pages[url] ?? pages[url.replace(/\/$/, "")];
+    if (!hit) throw new Error(`fetch failed: ${url}`);
+    return { url: hit.url ?? url, status: hit.status ?? 200, html: hit.html ?? "" };
+  };
+  return { fetchPage, pages, requested };
+}
+
+export const usage = (over: Partial<SearchUsage> = {}): SearchUsage => ({
+  model: "claude-opus-5-5",
+  input_tokens: 20_000,
+  output_tokens: 2_000,
+  cache_creation_input_tokens: 0,
+  cache_read_input_tokens: 0,
+  web_search_requests: 4,
+  rounds: 1,
+  refused: false,
+  fallback_used: false,
+  ...over,
+});
+
+/** Search that returns whatever the test sets, and records what it was asked. */
+export function fakeSearcher() {
+  const state = {
+    places: [] as Candidate[],
+    error: null as Error | null,
+    searches: 4,
+    inputs: [] as SearchInput[],
+    /** When set, searches wait for it, so a test can look at a running lookup. */
+    hold: null as Promise<void> | null,
+    /** Pause before each search, for local previews. */
+    delayMs: 0,
+  };
+  const searcher: PlaceSearcher = {
+    async search(input, hooks) {
+      state.inputs.push(input);
+      for (let i = 0; i < state.searches; i++) {
+        if (state.delayMs) await new Promise((r) => setTimeout(r, state.delayMs));
+        await hooks?.onSearch?.();
+      }
+      if (state.hold) await state.hold;
+      if (state.error) throw state.error;
+      return { places: state.places.map((p) => ({ ...p })), usage: usage({ web_search_requests: state.searches }) };
+    },
+  };
+  return { searcher, state };
+}
+
+export async function testApp(overrides: Partial<AppDeps> & { searcher?: PlaceSearcher | null } = {}) {
   let now = new Date("2026-12-16T12:00:00Z");
   const clock = () => now;
   const mem = memoryStore(clock);
   const mail = fakeMailer();
   const meta = fakeMeta();
+  const biz = memoryBusinessStore(clock);
+  const web = fakeWeb();
+  const search = fakeSearcher();
+  const { searcher: searcherOverride, ...depOverrides } = overrides;
+  const queue = inlineQueue({
+    store: overrides.business ?? biz.store,
+    fetchPage: overrides.fetchPage ?? web.fetchPage,
+    searcher: searcherOverride === undefined ? search.searcher : searcherOverride,
+  });
   const app = await buildServer({
     sessionSecret: SECRET,
     deps: {
@@ -144,12 +292,20 @@ export async function testApp(overrides: Partial<AppDeps> = {}) {
       tokenKey: TOKEN_KEY,
       meta: { client: meta.client, appId: "app-1", configId: "config-1", graphVersion: "v21.0" },
       now: clock,
-      ...overrides,
+      business: biz.store,
+      lookups: queue,
+      fetchPage: web.fetchPage,
+      ...depOverrides,
     },
   });
   return {
     app,
     mem,
+    biz,
+    web,
+    search: search.state,
+    /** Waits for lookups started so far to finish. */
+    idle: () => queue.idle(),
     sent: mail.sent,
     meta: meta.state,
     advance: (ms: number) => {

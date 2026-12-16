@@ -352,3 +352,352 @@
     margin-left: 40px;
   }
 }
+
+/* Step 2: Your business */
+.back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ink-muted);
+  border-radius: 4px;
+  cursor: pointer;
+  outline: none;
+}
+
+@media (hover: hover) {
+  .back:hover {
+    color: var(--ink);
+  }
+}
+
+.back:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.hint {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+/* Looking you up: one line per check */
+.progress {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.progress li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.progress li[data-state="pending"] {
+  color: var(--ink-muted);
+}
+
+.tick {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--green);
+}
+
+.ring,
+.ringIdle {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.ring {
+  border: 2px solid var(--hairline);
+  border-top-color: var(--green);
+  animation: spin 0.8s linear infinite;
+}
+
+.ringIdle {
+  border: 1px solid var(--hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+    border-color: var(--green);
+  }
+}
+
+/* Where you sell: checkable list */
+.places {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+}
+
+.place {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  cursor: pointer;
+}
+
+.place input {
+  appearance: none;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+}
+
+.place input:checked {
+  border-color: var(--green);
+  background: var(--green);
+}
+
+.place input:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.box {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+}
+
+.box > * {
+  grid-area: 1 / 1;
+}
+
+.box svg {
+  place-self: center;
+  color: var(--on-green);
+  pointer-events: none;
+}
+
+.placeText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.placeText strong {
+  font-weight: 500;
+}
+
+.placeText span {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.placeLabel {
+  flex: none;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+  text-align: right;
+}
+
+.count {
+  margin: calc(-1 * var(--space-3)) 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.addLink {
+  align-self: flex-start;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.textarea {
+  width: 100%;
+  min-height: 88px;
+  padding: 12px 16px;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-field);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  resize: vertical;
+  outline: none;
+}
+
+.textarea:focus {
+  border: 2px solid var(--green);
+  padding: 11px 15px;
+}
+
+.textarea[aria-invalid="true"] {
+  border: 2px solid var(--error);
+  padding: 11px 15px;
+}
+
+.tall {
+  min-height: 112px;
+}
+
+.inlineActions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.outline[aria-busy="true"] {
+  opacity: 0.85;
+  cursor: progress;
+}
+
+button.outline {
+  background: var(--paper);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  gap: var(--space-1);
+}
+
+.textButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink-muted);
+  border-radius: 4px;
+  cursor: pointer;
+  outline: none;
+}
+
+.textButton:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.works {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.works strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.works span {
+  color: var(--ink-muted);
+}
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--ink-muted);
+}
+
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.secondary {
+  height: var(--button-height);
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+
+@media (hover: hover) {
+  .secondary:hover:not(:disabled) {
+    border-color: var(--ink);
+  }
+}
+
+.secondary:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.secondary[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.85;
+}
+
+.small {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+
+.done {
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-start;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  background: var(--green-soft);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.done svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--green);
+}

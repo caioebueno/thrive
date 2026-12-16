@@ -49,8 +49,20 @@ async function main(): Promise<void> {
   const { prismaStore } = await import("./lib/store.js");
   const { resendMailer } = await import("./lib/email.js");
   const { graphClient } = await import("./lib/meta.js");
+  const { prismaBusinessStore } = await import("./lib/businessStore.js");
+  const { safeFetcher } = await import("./lib/safeFetch.js");
+  const { claudeSearcher } = await import("./lib/placeSearch.js");
+  const { startLookupWorker } = await import("./jobs/queue.js");
   const e = env();
   const db = new PrismaClient();
+  const business = prismaBusinessStore(db);
+  const fetchPage = safeFetcher();
+  let searcher = null;
+  if (e.ANTHROPIC_API_KEY) {
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
+    searcher = claudeSearcher(new Anthropic({ apiKey: e.ANTHROPIC_API_KEY }));
+  }
+  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher });
   const app = await buildServer({
     sessionSecret: e.SESSION_SECRET,
     logger: true,
@@ -59,6 +71,9 @@ async function main(): Promise<void> {
       mailer: e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null,
       webUrl: e.WEB_URL.replace(/\/$/, ""),
       tokenKey: e.TOKEN_ENC_KEY,
+      business,
+      lookups,
+      fetchPage,
       meta:
         e.META_APP_ID && e.META_APP_SECRET && e.META_CONFIG_ID
           ? {
@@ -70,7 +85,11 @@ async function main(): Promise<void> {
           : null,
     },
   });
-  app.addHook("onClose", async () => db.$disconnect());
+  lookups.attachLogger(app.log);
+  app.addHook("onClose", async () => {
+    await lookups.close();
+    await db.$disconnect();
+  });
   await app.listen({ port: e.PORT, host: "0.0.0.0" });
 }
 
