@@ -60,6 +60,8 @@ export interface MetaClient {
   pages(token: string): Promise<MetaPage[]>;
   /** Most recent day with spend in the last 90 days, or null. */
   lastSpendAt(token: string, adAccountId: string): Promise<Date | null>;
+  /** The lowest daily budget the ad account accepts, in its currency's minor unit, or null if Meta doesn't say. */
+  minDailyBudget(token: string, adAccountId: string): Promise<number | null>;
   /** Removes Thrive's access in Facebook. */
   revoke(token: string): Promise<void>;
 }
@@ -193,6 +195,15 @@ export function graphClient(opts: { appId: string; appSecret: string; version: s
       const days = res.data.filter((d) => Number(d.spend ?? 0) > 0 && d.date_stop).map((d) => d.date_stop!);
       const last = days.sort().at(-1);
       return last ? new Date(`${last}T00:00:00Z`) : null;
+    },
+
+    async minDailyBudget(token, adAccountId) {
+      const res = await call<{ min_daily_budget?: number | string }>(adAccountId, {
+        fields: "min_daily_budget",
+        access_token: token,
+      });
+      const min = Number(res.min_daily_budget);
+      return Number.isFinite(min) && min > 0 ? Math.round(min) : null;
     },
 
     async revoke(token) {

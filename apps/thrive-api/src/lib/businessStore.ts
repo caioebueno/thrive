@@ -60,6 +60,13 @@ export interface SupportRequestInput {
 }
 
 /** Storage for step 2: the business, its lookups, the places found and help requests. */
+export interface BudgetRecord {
+  /** Minor units of `currency`; null until the budget step is saved */
+  weeklyCents: number | null;
+  currency: string;
+  requestKey: string | null;
+}
+
 export interface BusinessStore {
   getBusiness(userId: string): Promise<BusinessRecord | null>;
   /** Saves name and presence. When either changes, earlier places are removed, since they were for another search. */
@@ -76,6 +83,9 @@ export interface BusinessStore {
   /** Marks ticked places confirmed and unticked ones not. */
   confirmPlaces(businessId: string): Promise<number>;
   createSupportRequest(r: SupportRequestInput): Promise<{ id: string }>;
+  getBudget(userId: string): Promise<BudgetRecord | null>;
+  /** Saves the weekly budget on the owner's business. */
+  saveBudget(userId: string, b: { weeklyCents: number; currency: string; requestKey: string | null; at: Date }): Promise<void>;
 }
 
 function toPlace(p: {
@@ -217,6 +227,21 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
       return db.supportRequest.create({
         data: { userId: r.userId, reason: r.reason, channel: r.channel, contact: r.contact, note: r.note, step: r.step as never },
         select: { id: true },
+      });
+    },
+
+    async getBudget(userId) {
+      const b = await db.business.findUnique({
+        where: { userId },
+        select: { weeklyBudgetCents: true, currency: true, budgetRequestKey: true },
+      });
+      return b ? { weeklyCents: b.weeklyBudgetCents, currency: b.currency, requestKey: b.budgetRequestKey } : null;
+    },
+
+    async saveBudget(userId, b) {
+      await db.business.update({
+        where: { userId },
+        data: { weeklyBudgetCents: b.weeklyCents, currency: b.currency, budgetRequestKey: b.requestKey, budgetSavedAt: b.at },
       });
     },
   };

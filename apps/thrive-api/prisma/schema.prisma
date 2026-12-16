@@ -103,9 +103,15 @@ model Business {
   presence    String?
   /// Free text the owner typed in "What did we miss?"
   userNotes   String?
-  /// Daily ad budget chosen in the budget step
+  /// Not used: the budget step saves a weekly amount (weeklyBudgetCents)
   dailyBudgetCents Int?
+  /// The most Thrive spends a week, in the minor unit of `currency` (cents for USD)
+  weeklyBudgetCents Int?
+  /// ISO 4217, copied from the ad account when the budget is saved
   currency    String   @default("USD")
+  budgetSavedAt DateTime?
+  /// Idempotency-Key of the PUT /v1/budget that saved it, so a double tap replays instead of failing
+  budgetRequestKey String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

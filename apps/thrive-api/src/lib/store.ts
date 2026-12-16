@@ -18,6 +18,8 @@ export interface ConnectionRecord {
   metaUserId: string;
   accessTokenEnc: string;
   adAccountId: string | null;
+  /** ISO 4217 code of the chosen ad account; null until one is picked. */
+  adAccountCurrency: string | null;
   pageId: string | null;
 }
 
@@ -109,7 +111,7 @@ export function prismaStore(db: PrismaClient): AuthStore {
     async getConnection(userId) {
       return db.metaConnection.findUnique({
         where: { userId },
-        select: { metaUserId: true, accessTokenEnc: true, adAccountId: true, pageId: true },
+        select: { metaUserId: true, accessTokenEnc: true, adAccountId: true, adAccountCurrency: true, pageId: true },
       });
     },
 

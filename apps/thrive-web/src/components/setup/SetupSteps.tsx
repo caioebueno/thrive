@@ -1,3 +1,4 @@
+import { Check } from "../icons";
 import s from "./setup.module.css";
 
 const STEPS = [
@@ -13,8 +14,22 @@ export function SetupSteps({ current }: { current: 1 | 2 | 3 }) {
       <p className={`serif ${s.stepsTitle}`}>A few steps from you. We handle the rest.</p>
       <ol>
         {STEPS.map((step, i) => (
-          <li key={step.title} className={s.step} aria-current={i + 1 === current ? "step" : undefined}>
-            <span className={s.stepNum}>{i + 1}</span>
+          <li
+            key={step.title}
+            className={s.step}
+            aria-current={i + 1 === current ? "step" : undefined}
+            data-done={i + 1 < current ? true : undefined}
+          >
+            <span className={s.stepNum}>
+              {i + 1 < current ? (
+                <>
+                  <Check size={16} />
+                  <span className="sr-only">Done:</span>
+                </>
+              ) : (
+                i + 1
+              )}
+            </span>
             <span className={s.stepText}>
               <strong>{step.title}</strong>
               <span>{step.sub}</span>

@@ -4,7 +4,7 @@ import type { Step } from "../src/lib/onboarding.js";
 import type { MetaAdAccount, MetaClient, MetaPage } from "../src/lib/meta.js";
 import type { AuthStore, ConnectionRecord, LinkRecord, MeRecord } from "../src/lib/store.js";
 import { buildServer } from "../src/server.js";
-import type { BusinessRecord, BusinessStore, LookupRecord, PlaceRecord } from "../src/lib/businessStore.js";
+import type { BudgetRecord, BusinessRecord, BusinessStore, LookupRecord, PlaceRecord } from "../src/lib/businessStore.js";
 import type { Candidate } from "../src/lib/channels.js";
 import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
@@ -60,7 +60,7 @@ export function memoryStore(clock: () => Date) {
       return connections.get(userId) ?? null;
     },
     async saveConnection(userId, c) {
-      connections.set(userId, { ...c, adAccountId: null, pageId: null });
+      connections.set(userId, { ...c, adAccountId: null, adAccountCurrency: null, pageId: null });
     },
     async saveSelection(userId, sel) {
       Object.assign(connections.get(userId)!, sel);
@@ -106,6 +106,10 @@ export function fakeMeta() {
     assetsError: null as Error | null,
     codes: [] as { code: string; redirectUri: string }[],
     revoked: [] as string[],
+    /** min_daily_budget of every ad account; null means Meta doesn't say */
+    minDaily: 100 as number | null,
+    minDailyError: null as Error | null,
+    minDailyCalls: [] as string[],
   };
   const client: MetaClient = {
     async exchangeCode(code, redirectUri) {
@@ -127,6 +131,11 @@ export function fakeMeta() {
     async lastSpendAt(_t, id) {
       return state.lastSpend.get(id) ?? null;
     },
+    async minDailyBudget(_t, id) {
+      state.minDailyCalls.push(id);
+      if (state.minDailyError) throw state.minDailyError;
+      return state.minDaily;
+    },
     async revoke(token) {
       state.revoked.push(token);
     },
@@ -140,6 +149,7 @@ export function memoryBusinessStore(clock: () => Date) {
   const lookups = new Map<string, LookupRecord & { usage?: unknown; costMicros?: number; error?: string | null }>();
   const places = new Map<string, (PlaceRecord & { businessId: string; confirmed: boolean })[]>();
   const support: { userId: string; reason: string; contact: string }[] = [];
+  const budgets = new Map<string, BudgetRecord>();
   let seq = 0;
   const byBusiness = (id: string) => places.get(id) ?? places.set(id, []).get(id)!;
   const store: BusinessStore = {
@@ -212,8 +222,16 @@ export function memoryBusinessStore(clock: () => Date) {
       support.push(r);
       return { id: `sr${support.length}` };
     },
+    async getBudget(userId) {
+      if (!businesses.has(userId)) return null;
+      return budgets.get(userId) ?? { weeklyCents: null, currency: "USD", requestKey: null };
+    },
+    async saveBudget(userId, b) {
+      if (!businesses.has(userId)) throw new Error("no business");
+      budgets.set(userId, { weeklyCents: b.weeklyCents, currency: b.currency, requestKey: b.requestKey });
+    },
   };
-  return { store, businesses, lookups, places, support };
+  return { store, businesses, lookups, places, support, budgets };
 }
 
 /** Pages by URL; anything else fails like a dead site. */
