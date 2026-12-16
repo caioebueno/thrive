@@ -41,6 +41,8 @@ export const SupportRequestBody = z.object({
 });
 
 export const BudgetBody = z.object({
-  dailyBudgetCents: z.number().int().min(100, "Minimum is $1 a day"),
-  currency: z.string().length(3).default("USD"),
+  weekly_amount_cents: z
+    .number({ error: "Enter an amount, like 100." })
+    .int("Use whole cents.")
+    .positive("Enter an amount more than 0."),
 });
