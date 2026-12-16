@@ -19,8 +19,10 @@ async function onBudget(opts: Parameters<typeof testApp>[0] = {}) {
     metaUserId: "meta-user-1",
     accessTokenEnc: encrypt("token-1", TOKEN_KEY),
     adAccountId: "act_1",
+    adAccountName: "Thrive ads",
     adAccountCurrency: "USD",
     pageId: "p1",
+    pageName: "Thrive",
   });
   const b = await t.biz.store.saveBusiness(userId, { name: "Thrive Kitchen", presence: "thrivekitchen.com", phone: null });
   t.mem.users.get(userId)!.business = { id: b.id, name: b.name };

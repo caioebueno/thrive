@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { DEFAULT_LABEL, platformFor, siteLabel, type Candidate, socialCandidate } from "../lib/channels.js";
 import type { BusinessRecord, PlaceRecord } from "../lib/businessStore.js";
 import { ApiError } from "../lib/errors.js";
@@ -14,7 +14,7 @@ export const LOOKUPS_PER_DAY = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const businessRoutes: FastifyPluginAsync = async (app) => {
-  const { store, business: biz, lookups } = app.deps;
+  const { store, business: biz } = app.deps;
   const now = () => app.deps.now?.() ?? new Date();
 
   async function stepOf(req: FastifyRequest): Promise<{ userId: string; step: Step }> {
@@ -30,24 +30,7 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     return b;
   }
 
-  async function startLookup(b: BusinessRecord, hint: string | null): Promise<string> {
-    if ((await biz.lookupsSince(b.id, new Date(now().getTime() - DAY_MS))) >= LOOKUPS_PER_DAY) {
-      throw new ApiError(429, "too_many_lookups", "That’s a lot of searches for one day. Add your places by hand, or try again tomorrow.");
-    }
-    const latest = await biz.latestLookup(b.id);
-    if (latest && (latest.status === "queued" || latest.status === "running")) {
-      throw new ApiError(409, "lookup_running", "We’re still looking. Give it a moment.", undefined, { lookup_id: latest.id });
-    }
-    const presence = normalizePresence(b.presence ?? "");
-    const lookup = await biz.createLookup(b.id, {
-      query: [b.name, b.presence].filter(Boolean).join(" · "),
-      hint,
-      attempt: (latest?.attempt ?? 0) + 1,
-      checks: initialChecks(presence.type === "url"),
-    });
-    await lookups.enqueue(lookup.id);
-    return lookup.id;
-  }
+  const startLookup = (b: BusinessRecord, hint: string | null) => startBusinessLookup(app, b, hint);
 
   /** What "Your business" needs to resume: what they typed and the latest lookup. */
   app.get("/business", async (req) => {
@@ -150,6 +133,28 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
   });
 };
 
+/** Starts a paid lookup for the business, within the daily limit. Returns its id. */
+export async function startBusinessLookup(app: FastifyInstance, b: BusinessRecord, hint: string | null): Promise<string> {
+  const biz = app.deps.business;
+  const now = app.deps.now?.() ?? new Date();
+  if ((await biz.lookupsSince(b.id, new Date(now.getTime() - DAY_MS))) >= LOOKUPS_PER_DAY) {
+    throw new ApiError(429, "too_many_lookups", "That’s a lot of searches for one day. Add your places by hand, or try again tomorrow.");
+  }
+  const latest = await biz.latestLookup(b.id);
+  if (latest && (latest.status === "queued" || latest.status === "running")) {
+    throw new ApiError(409, "lookup_running", "We’re still looking. Give it a moment.", undefined, { lookup_id: latest.id });
+  }
+  const presence = normalizePresence(b.presence ?? "");
+  const lookup = await biz.createLookup(b.id, {
+    query: [b.name, b.presence].filter(Boolean).join(" · "),
+    hint,
+    attempt: (latest?.attempt ?? 0) + 1,
+    checks: initialChecks(presence.type === "url"),
+  });
+  await app.deps.lookups.enqueue(lookup.id);
+  return lookup.id;
+}
+
 export function placeJson(p: PlaceRecord) {
   return {
     id: p.id,
@@ -176,7 +181,7 @@ function shortUrl(url: string): string {
 }
 
 /** "Add a place": a phone number, or a link that loads. */
-async function placeFromInput(value: string, fetchPage: (url: string) => Promise<{ url: string; status: number; html: string }>): Promise<Candidate | null> {
+export async function placeFromInput(value: string, fetchPage: (url: string) => Promise<{ url: string; status: number; html: string }>): Promise<Candidate | null> {
   // A profile link or @handle the owner typed is theirs. Instagram and the others can't be read, so it isn't fetched.
   const handle = /^@([\w.]{2,30})$/.exec(value.trim());
   const social = socialCandidate(handle ? `https://www.instagram.com/${handle[1]}` : value.trim(), "input", "high");
