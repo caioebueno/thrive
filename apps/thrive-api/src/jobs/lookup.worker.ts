@@ -3,10 +3,13 @@ import {
   DEFAULT_LABEL,
   dedupe,
   extractFromSite,
+  isClosedHost,
+  isLinkInBio,
   lowerConfidence,
   mentionsBusiness,
   placeKey,
   siteLabel,
+  socialProfile,
   type Candidate,
 } from "../lib/channels.js";
 import type { BusinessStore, Check, LookupRecord } from "../lib/businessStore.js";
@@ -14,8 +17,11 @@ import { costMicros, type PlaceSearcher, type SearchUsage } from "../lib/placeSe
 import { normalizePresence, parsePhone } from "../lib/presence.js";
 import type { PageFetcher } from "../lib/safeFetch.js";
 
-// Finds where a business sells: reads its website without AI, then asks Claude with web search,
-// then checks every link it got back before showing it.
+// Finds where a business sells, in two passes:
+// 1. reads the pages the owner gave us without AI (website, its order and contact pages, link-in-bio),
+//    then asks Claude with web search for every other presence and sales channel;
+// 2. reads the website and link-in-bio pages that search found, for the links they show.
+// Every link from search is checked before it is shown, except on networks that block logged-out visitors.
 
 export const LOOKUP_QUEUE = "lookup";
 
@@ -40,7 +46,7 @@ const LINES = {
   website: "Reading your website",
   delivery: "Checking delivery apps",
   marketplaces: "Checking marketplaces and booking sites",
-  messaging: "Checking phone and messaging",
+  messaging: "Checking social, phone and messaging",
 } as const;
 
 export function initialChecks(hasWebsite: boolean): Check[] {
@@ -72,37 +78,25 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
   try {
     const existing = await store.listPlaces(business.id);
     const found: Candidate[] = [];
-    const socials: string[] = [];
     const presence = normalizePresence(business.presence ?? "");
+    const read = new Set<string>();
     let website: string | undefined;
 
     if (presence.type === "url") {
       await set("website", "running");
-      try {
-        const page = await deps.fetchPage(presence.url);
-        if (page.status < 400) {
-          website = page.url;
-          found.push({
-            kind: "website",
-            name: "Your website",
-            label: siteLabel(page.html),
-            url: page.url,
-            confidence: "high",
-            origin: "input",
-          });
-          const site = extractFromSite(page.html, page.url);
-          found.push(...site.places);
-          socials.push(...site.socials);
-        } else {
-          website = presence.url;
-        }
-      } catch (err) {
-        website = presence.url;
-        log?.warn({ err, lookupId }, "lookup: website did not load");
+      website = presence.url;
+      const own = await readOwnPages(deps.fetchPage, [presence.url], read, null, log);
+      if (own.home) {
+        website = own.home.url;
+        found.push({ kind: "website", name: "Your website", label: own.home.label, url: own.home.url, confidence: "high", origin: "input" });
       }
+      found.push(...own.places);
       await set("website", "done");
     } else if (presence.type === "phone") {
       found.push({ kind: "phone", name: "Phone", label: DEFAULT_LABEL.phone, phone: presence.e164, confidence: "high", origin: "input" });
+    } else if (presence.type === "handle" && presence.url && presence.network) {
+      // A profile link the owner typed is theirs; Instagram and the others can't be read, so it isn't fetched.
+      found.push({ kind: "social_profile", name: presence.network, label: DEFAULT_LABEL.social_profile, url: presence.url, confidence: "high", origin: "input" });
     }
 
     const existingKeys = new Set(
@@ -121,7 +115,6 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
             ...existing.map((p) => ({ kind: p.kind, name: p.name, url: p.url ?? undefined, phone: p.phone ?? undefined })),
             ...dedupe(found).filter((c) => !existingKeys.has(placeKey(c))),
           ],
-          socials,
           hint: lookup.hint ?? undefined,
         },
         {
@@ -134,7 +127,21 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
         },
       );
       usage = result.usage;
-      found.push(...(await verify(deps.fetchPage, result.places, business.name)));
+
+      // Pass 2: their own pages that search found (a website, a link-in-bio page) are read for more links.
+      const toRead = new Set(result.pages);
+      for (const c of result.places) {
+        if (c.url && (isLinkInBio(c.url) || (c.kind === "website" && !website))) toRead.add(c.url);
+      }
+      const more = await readOwnPages(deps.fetchPage, [...toRead].slice(0, MAX_FOUND_PAGES), read, business.name, log);
+      found.push(...more.places);
+      if (more.home && !website) {
+        found.push({ kind: "website", name: "Your website", label: more.home.label, url: more.home.url, confidence: "high", origin: "search" });
+      }
+
+      const handle = presence.type === "handle" ? presence.handle.toLowerCase() : null;
+      const listed = result.places.filter((c) => !(c.url && isLinkInBio(c.url)));
+      found.push(...(await verify(deps.fetchPage, listed, business.name, handle)));
     } else {
       error = "search_not_configured";
     }
@@ -176,7 +183,7 @@ function presenceText(p: ReturnType<typeof normalizePresence>): string {
     case "phone":
       return `phone ${p.e164}`;
     case "handle":
-      return `@${p.handle} (an Instagram or TikTok handle)`;
+      return p.network ? `${p.network} profile ${p.url} (@${p.handle})` : `@${p.handle} (a handle; find which network it is on)`;
     case "text":
       return p.text;
   }
@@ -187,9 +194,24 @@ function presenceText(p: ReturnType<typeof normalizePresence>): string {
  * A page that loads but doesn't mention the business becomes "Not sure".
  * Sites that block bots (403, 429) keep their place but are never "high".
  */
-export async function verify(fetchPage: PageFetcher, places: Candidate[], businessName: string): Promise<Candidate[]> {
+export async function verify(
+  fetchPage: PageFetcher,
+  places: Candidate[],
+  businessName: string,
+  /** The @handle the owner typed: a profile with it is theirs. */
+  handle: string | null = null,
+): Promise<Candidate[]> {
   const checked = await Promise.all(
     places.map(async (c): Promise<Candidate | null> => {
+      if (c.url) {
+        const social = socialProfile(c.url);
+        if (social) {
+          // Instagram, Facebook and TikTok show nothing to logged-out visitors: trust search, or the owner's handle.
+          const mine = handle !== null && social.handle === handle;
+          return { ...c, kind: "social_profile", name: social.name, url: social.url, confidence: mine ? "high" : c.confidence };
+        }
+        if (isClosedHost(c.url)) return c;
+      }
       if (c.phone) {
         const p = parsePhone(c.phone);
         if (!p) return null;
@@ -209,6 +231,58 @@ export async function verify(fetchPage: PageFetcher, places: Candidate[], busine
     }),
   );
   return checked.filter((c): c is Candidate => c !== null);
+}
+
+/** Most pages read in pass 2, and most order/contact pages read under each website. */
+const MAX_FOUND_PAGES = 3;
+const MAX_SUB_PAGES = 4;
+
+interface OwnPages {
+  /** The first website page that loaded, with what it says about selling. */
+  home: { url: string; label: string } | null;
+  places: Candidate[];
+}
+
+/**
+ * Reads pages the business owns, without AI: each start page, then the order, booking and contact pages
+ * it links to on the same site, and any link-in-bio page it links to.
+ * `name` is set for pages search found: a page counts only when it names the business.
+ */
+async function readOwnPages(
+  fetchPage: PageFetcher,
+  start: string[],
+  read: Set<string>,
+  name: string | null,
+  log?: LookupDeps["log"],
+): Promise<OwnPages> {
+  const out: OwnPages = { home: null, places: [] };
+  const load = async (url: string) => {
+    const key = url.replace(/\/$/, "").toLowerCase();
+    if (read.has(key) || isClosedHost(url)) return null;
+    read.add(key);
+    try {
+      const page = await fetchPage(url);
+      return page.status < 400 ? page : null;
+    } catch (err) {
+      log?.warn({ err, url }, "lookup: page did not load");
+      return null;
+    }
+  };
+  const first = await Promise.all(start.map(load));
+  const next: string[] = [];
+  first.forEach((page, i) => {
+    if (!page) return;
+    if (name && !mentionsBusiness(page.html, name, page.url)) return;
+    if (!out.home && !isLinkInBio(page.url)) out.home = { url: page.url, label: siteLabel(page.html) };
+    const site = extractFromSite(page.html, page.url);
+    out.places.push(...site.places);
+    next.push(...site.pages.slice(0, MAX_SUB_PAGES), ...site.bios);
+  });
+  const second = await Promise.all([...new Set(next)].map(load));
+  for (const page of second) {
+    if (page) out.places.push(...extractFromSite(page.html, page.url).places);
+  }
+  return out;
 }
 
 /** Runs lookups in this process, for tests and local runs without Redis. */

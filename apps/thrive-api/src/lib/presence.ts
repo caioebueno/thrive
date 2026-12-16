@@ -1,10 +1,12 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js";
+import { socialProfile } from "./channels.js";
 
 /** What the owner typed in "How do people find you online?", sorted into what we can use. */
 export type Presence =
   | { type: "url"; url: string; host: string }
   | { type: "phone"; e164: string; display: string }
-  | { type: "handle"; handle: string }
+  /** A profile link names its network; a bare "@name" doesn't, so search finds where it is. */
+  | { type: "handle"; handle: string; network?: "Instagram" | "Facebook" | "TikTok"; url?: string }
   | { type: "text"; text: string };
 
 /** Phone numbers without a country code are read as US numbers. */
@@ -41,9 +43,8 @@ export function normalizePresence(raw: string): Presence {
   if (handle) return { type: "handle", handle: handle[1]! };
   const url = parseUrl(v);
   if (url) {
-    const social = /^(?:instagram|tiktok|facebook)\.com$/.exec(url.host);
-    const path = new URL(url.url).pathname.split("/").filter(Boolean)[0];
-    if (social && path) return { type: "handle", handle: path.replace(/^@/, "") };
+    const social = socialProfile(url.url);
+    if (social) return { type: "handle", handle: social.handle, network: social.name as "Instagram", url: social.url };
     return { type: "url", ...url };
   }
   const phone = parsePhone(v);

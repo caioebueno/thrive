@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dedupe, extractFromSite, mentionsBusiness, platformFor, siteLabel } from "../src/lib/channels.js";
-import { costMicros, describe as describeInput, toCandidates } from "../src/lib/placeSearch.js";
+import { dedupe, extractFromSite, mentionsBusiness, platformFor, siteLabel, socialProfile } from "../src/lib/channels.js";
+import { costMicros, describe as describeInput, toCandidates, toPages } from "../src/lib/placeSearch.js";
 import { normalizePresence } from "../src/lib/presence.js";
 import { safeFetcher, BlockedUrlError } from "../src/lib/safeFetch.js";
 import { usage } from "./helpers.js";
@@ -10,7 +10,13 @@ describe("normalizePresence", () => {
     expect(normalizePresence("thrive.com")).toMatchObject({ type: "url", url: "https://thrive.com/", host: "thrive.com" });
     expect(normalizePresence("https://www.Thrive.com/order")).toMatchObject({ type: "url", host: "thrive.com" });
     expect(normalizePresence("@thrive.kitchen")).toEqual({ type: "handle", handle: "thrive.kitchen" });
-    expect(normalizePresence("instagram.com/thrive")).toEqual({ type: "handle", handle: "thrive" });
+    expect(normalizePresence("instagram.com/thrive")).toEqual({
+      type: "handle",
+      handle: "thrive",
+      network: "Instagram",
+      url: "https://www.instagram.com/thrive",
+    });
+    expect(normalizePresence("https://www.tiktok.com/@ThriveKitchen?lang=en")).toMatchObject({ handle: "thrivekitchen", network: "TikTok" });
     expect(normalizePresence("(973) 555-0142")).toMatchObject({ type: "phone", e164: "+19735550142" });
     expect(normalizePresence("+55 11 98765-4321")).toMatchObject({ type: "phone", e164: "+5511987654321" });
     expect(normalizePresence("we sell at the market")).toEqual({ type: "text", text: "we sell at the market" });
@@ -18,19 +24,69 @@ describe("normalizePresence", () => {
 });
 
 describe("extractFromSite", () => {
-  it("finds platform, phone, SMS and WhatsApp links, and keeps social profiles as leads", () => {
+  it("finds platform, social, phone, SMS and WhatsApp links", () => {
     const html = `<a href="https://order.toasttab.com/online/thrive">Order</a>
       <a href="sms:+19735550142?body=hi">Text</a><a href="https://api.whatsapp.com/send?phone=5511987654321">WA</a>
       <a href="https://www.opentable.com/r/thrive">Book</a><a href="https://facebook.com/thrive">FB</a>
+      <a href="https://www.instagram.com/thrive.kitchen/?hl=en">IG</a><a href="https://www.tiktok.com/@thrivekitchen">TT</a>
+      <a href="https://x.com/thrive">X</a><a href="https://www.youtube.com/@thrive">YT</a>
+      <a href="https://www.facebook.com/sharer/sharer.php?u=x">share</a><a href="https://www.instagram.com/p/Cx123/">post</a>
       <a href="tel:123">bad</a><a href="mailto:a@b.com">mail</a>`;
-    const { places, socials } = extractFromSite(html, "https://thrive.com/");
-    expect(places.map((p) => `${p.kind}:${p.name}:${p.url ?? p.phone}`)).toEqual([
-      "online_ordering:Toast:https://order.toasttab.com/online/thrive",
-      "sms:Text messages:+19735550142",
-      "whatsapp:WhatsApp:+5511987654321",
-      "booking:OpenTable:https://www.opentable.com/r/thrive",
+    const { places } = extractFromSite(html, "https://thrive.com/");
+    expect(places.map((p) => `${p.kind}:${p.name}:${p.label}:${p.url ?? p.phone}`)).toEqual([
+      "online_ordering:Toast:Online orders:https://order.toasttab.com/online/thrive",
+      "sms:Text messages:Texts:+19735550142",
+      "whatsapp:WhatsApp:Messages:+5511987654321",
+      "booking:OpenTable:Bookings:https://www.opentable.com/r/thrive",
+      "social_profile:Facebook:Messages:https://www.facebook.com/thrive",
+      "social_profile:Instagram:Messages:https://www.instagram.com/thrive.kitchen",
+      "social_profile:TikTok:Messages:https://www.tiktok.com/@thrivekitchen",
     ]);
-    expect(socials).toEqual(["https://facebook.com/thrive"]);
+    expect(places.every((p) => p.confidence === "high" && p.origin === "website")).toBe(true);
+  });
+
+  it("lists the site's order, booking and contact pages and its link-in-bio pages to read next", () => {
+    const html = `<a href="/">Home</a><a href="/about">About</a><a href="/order-online">Order</a>
+      <a href="https://thrive.com/contact#form">Contact</a><a href="/menu.pdf">Menu PDF</a>
+      <a href="https://other.com/order">Elsewhere</a><a href="https://linktr.ee/thrivekitchen">Links</a>`;
+    const { pages, bios } = extractFromSite(html, "https://thrive.com/");
+    expect(pages).toEqual(["https://thrive.com/order-online", "https://thrive.com/contact"]);
+    expect(bios).toEqual(["https://linktr.ee/thrivekitchen"]);
+  });
+
+  it("skips gift card links, and phones on pages that list many locations", () => {
+    const many = ["+12125550101", "+12125550102", "+12125550103", "+12125550104"].map((n) => `<a href="tel:${n}">${n}</a>`).join("");
+    const { places } = extractFromSite(`${many}<a href="https://order.toasttab.com/egiftcards/thrive">Gift</a>`, "https://thrive.com/locations");
+    expect(places).toEqual([]);
+  });
+
+  it("reads a link-in-bio page for its links without following its own pages", () => {
+    const html = `<a href="https://linktr.ee/s/about">About Linktree</a>
+      <a href="https://www.etsy.com/shop/thrivekitchen">Shop on Etsy</a><a href="https://wa.me/5511987654321">Order on WhatsApp</a>
+      <a href="https://calendly.com/thrive/tasting">Book a tasting</a>`;
+    const { places, pages, bios } = extractFromSite(html, "https://linktr.ee/thrivekitchen");
+    expect(places.map((p) => p.name)).toEqual(["Etsy", "WhatsApp", "Calendly"]);
+    expect(pages).toEqual([]);
+    expect(bios).toEqual([]);
+  });
+});
+
+describe("socialProfile", () => {
+  it("reads Instagram, Facebook and TikTok profile links, not posts or share links", () => {
+    expect(socialProfile("instagram.com/Thrive.Kitchen")).toEqual({
+      name: "Instagram",
+      handle: "thrive.kitchen",
+      url: "https://www.instagram.com/Thrive.Kitchen",
+    });
+    expect(socialProfile("https://m.facebook.com/thrivekitchen/")).toMatchObject({ name: "Facebook", handle: "thrivekitchen" });
+    expect(socialProfile("https://www.facebook.com/profile.php?id=1000123")).toMatchObject({ handle: "1000123" });
+    expect(socialProfile("https://www.tiktok.com/@thrive")).toMatchObject({ name: "TikTok", url: "https://www.tiktok.com/@thrive" });
+    expect(socialProfile("https://www.facebook.com/p/Lucali-100063/")).toMatchObject({ handle: "lucali-100063" });
+    expect(socialProfile("https://www.facebook.com/p")).toBeNull();
+    expect(socialProfile("https://www.tiktok.com/tag/food")).toBeNull();
+    expect(socialProfile("https://www.instagram.com/reel/abc")).toBeNull();
+    expect(socialProfile("https://linkedin.com/company/thrive")).toBeNull();
+    expect(socialProfile("https://www.pinterest.com/thrive")).toBeNull();
   });
 });
 
@@ -43,6 +99,22 @@ describe("dedupe", () => {
       { kind: "phone", name: "Phone", label: "Calls", phone: "+19735550142", confidence: "medium", origin: "search" },
     ]);
     expect(out.map((c) => `${c.kind}:${c.confidence}`)).toEqual(["delivery_app:high", "phone:high"]);
+  });
+
+  it("merges the same profile from the website, link-in-bio and search", () => {
+    const out = dedupe([
+      { kind: "social_profile", name: "Instagram", label: "Messages", url: "https://www.instagram.com/thrive.kitchen", confidence: "medium", origin: "search" },
+      { kind: "social_profile", name: "Instagram", label: "Messages", url: "https://instagram.com/Thrive.Kitchen/?hl=en", confidence: "high", origin: "website" },
+      { kind: "social_profile", name: "Instagram", label: "Messages", url: "https://m.instagram.com/thrive.kitchen", confidence: "low", origin: "search" },
+      { kind: "social_profile", name: "Facebook", label: "Messages", url: "https://www.facebook.com/thrive.kitchen", confidence: "high", origin: "website" },
+      { kind: "marketplace", name: "Etsy", label: "Shop", url: "https://www.etsy.com/shop/thrive?ref=linktree", confidence: "high", origin: "website" },
+      { kind: "marketplace", name: "Etsy", label: "Shop", url: "https://etsy.com/shop/thrive", confidence: "medium", origin: "search" },
+    ]);
+    expect(out.map((c) => `${c.name}:${c.confidence}:${c.origin}`)).toEqual([
+      "Instagram:high:website",
+      "Facebook:high:website",
+      "Etsy:high:website",
+    ]);
   });
 });
 
@@ -86,6 +158,9 @@ describe("placeSearch", () => {
       expect.objectContaining({ kind: "whatsapp", name: "Messages", label: "Messages", confidence: "low" }),
     ]);
     expect(toCandidates("nope")).toEqual([]);
+    expect(toPages({ pages: ["https://linktr.ee/x", "javascript:alert(1)", 4, "https://linktr.ee/x", "nope"] })).toEqual([
+      "https://linktr.ee/x",
+    ]);
   });
 
   it("puts the owner's hint and known places in the prompt", () => {
@@ -93,7 +168,6 @@ describe("placeSearch", () => {
       name: "Ana Cakes",
       presence: "@anacakes",
       known: [{ kind: "phone", name: "Phone", phone: "+19735550199" }],
-      socials: [],
       hint: "farmers market",
     });
     expect(text).toContain("Business name: Ana Cakes");
