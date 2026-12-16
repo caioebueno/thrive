@@ -16,8 +16,6 @@ const STEP_OF_PATH: Record<string, 1 | 2 | 3 | 4> = {
   "/setup/pick": 1,
   "/setup/business": 2,
   "/setup/budget": 3,
-  // Every step done.
-  "/setup/setting-up": 4,
 };
 
 /** The step list for the screen being shown. */
