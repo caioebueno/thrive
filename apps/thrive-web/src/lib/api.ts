@@ -78,3 +78,20 @@ export function recallEmail(): string {
     return "";
   }
 }
+
+// Data for the next screen, started before navigating there so it opens filled in.
+const PRELOAD_TTL_MS = 15_000;
+const preloaded = new Map<string, { at: number; result: Promise<ApiResult<unknown>> }>();
+
+/** Starts a GET now; the next `load(path)` within 15 seconds uses its answer. */
+export function preload(path: string): void {
+  preloaded.set(path, { at: Date.now(), result: api(path) });
+}
+
+/** GET that uses a preloaded answer when there is a fresh one. Each preload is used once. */
+export function load<T>(path: string): Promise<ApiResult<T>> {
+  const hit = preloaded.get(path);
+  preloaded.delete(path);
+  if (hit && Date.now() - hit.at < PRELOAD_TTL_MS) return hit.result as Promise<ApiResult<T>>;
+  return api<T>(path);
+}

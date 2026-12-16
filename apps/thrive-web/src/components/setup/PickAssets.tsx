@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { api, type ApiErrorBody } from "@/lib/api";
-import { STEP_PATH, startFacebookConnect, useMe, type Me } from "@/lib/session";
+import { api, preload, type ApiErrorBody } from "@/lib/api";
+import { rememberStep, STEP_PATH, startFacebookConnect, useMe, type Me } from "@/lib/session";
 import { AlertCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
@@ -32,6 +32,18 @@ interface Assets {
   pages: Page[];
   missing: Missing[];
   create_links: Record<Missing, string>;
+}
+
+function AssetsLoading() {
+  return (
+    <>
+      <h1 className={`serif ${a.title}`}>Pick your ad account</h1>
+      <p className={`${a.lead} ${s.loading}`} role="status">
+        <Spinner />
+        Looking in your Facebook account…
+      </p>
+    </>
+  );
 }
 
 export function PickAssets() {
@@ -69,6 +81,9 @@ export function PickAssets() {
     if (me) void load(false);
   }, [me, load]);
 
+  // Fetch the next screen's code now, so Continue opens it straight away.
+  useEffect(() => router.prefetch(STEP_PATH.business), [router]);
+
   // Coming back from the Facebook tab: check again quietly.
   useEffect(() => {
     if (!assets?.missing.length) return;
@@ -90,7 +105,7 @@ export function PickAssets() {
     if (fresh?.missing.length && fresh.missing.join(",") === before) setStillMissing(true);
   };
 
-  if (!me) return null;
+  if (!me) return <AssetsLoading />;
 
   if (loadError) {
     return (
@@ -118,17 +133,7 @@ export function PickAssets() {
     );
   }
 
-  if (!assets) {
-    return (
-      <>
-        <h1 className={`serif ${a.title}`}>Pick your ad account</h1>
-        <p className={`${a.lead} ${s.loading}`} role="status">
-          <Spinner />
-          Looking in your Facebook account…
-        </p>
-      </>
-    );
-  }
+  if (!assets) return <AssetsLoading />;
 
   if (assets.missing.length) {
     return <MissingView assets={assets} checking={checking} stillMissing={stillMissing} onCheck={checkAgain} />;
@@ -156,6 +161,8 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
       body: { ad_account_id: accountId, page_id: pageId },
     });
     if (res.ok) {
+      rememberStep("business");
+      preload("/v1/business");
       router.push(STEP_PATH.business);
       return;
     }

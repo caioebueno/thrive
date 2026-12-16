@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "@/lib/api";
-import { STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
+import { api, load, preload } from "@/lib/api";
+import { rememberStep, STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
 import { AlertCircle, ArrowLeft, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
+import { StepLoading } from "./StepLoading";
 
 interface Budget {
   weekly_amount_cents: number | null;
@@ -83,7 +84,7 @@ export function BudgetStep() {
 
   useEffect(() => {
     if (!me) return;
-    void api<Budget>("/v1/budget").then((res) => {
+    void load<Budget>("/v1/budget").then((res) => {
       if (res.ok) return setBudget(res.data);
       if (res.error.code === "not_signed_in") return router.replace("/login?error=not_signed_in");
       if (res.error.code === "not_connected") return router.replace(STEP_PATH.pick_assets);
@@ -91,9 +92,8 @@ export function BudgetStep() {
     });
   }, [me, router]);
 
-  if (!me) return null;
   if (loadError) return <ErrorLine message={loadError} />;
-  if (!budget) return null;
+  if (!me || !budget) return <StepLoading title="Set your budget" lead="The most we’ll ever spend. Often less, never more." />;
   return <BudgetForm me={me} budget={budget} />;
 }
 
@@ -134,7 +134,10 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
       body: { weekly_amount_cents: parsed.minor },
       headers: { "Idempotency-Key": key.current },
     });
-    if (res.ok) return router.push(STEP_PATH[res.data.step]);
+    if (res.ok) {
+      rememberStep(res.data.step);
+      return router.push(STEP_PATH[res.data.step]);
+    }
     setBusy(null);
     if (res.error.code === "not_signed_in") return router.replace("/login?error=not_signed_in");
     if (res.error.code === "wrong_step") return reopen();
@@ -149,7 +152,11 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
     if (busy) return;
     setBusy("back");
     const res = await api<{ step: Step }>("/v1/setup/back", { method: "POST" });
-    if (res.ok) return router.push(STEP_PATH[res.data.step]);
+    if (res.ok) {
+      rememberStep(res.data.step);
+      preload("/v1/business");
+      return router.push(STEP_PATH[res.data.step]);
+    }
     setBusy(null);
     if (res.error.code === "wrong_step") return reopen();
     setErrors({ page: res.error.message });
