@@ -161,6 +161,8 @@ model Lookup {
   usage       Json?
   /// Measured cost of this lookup in millionths of a dollar
   costMicros  Int?
+  /// The crawl: each clue followed, where it came from and what it found, for debugging
+  crawl       Json?
   error       String?
   startedAt   DateTime?
   finishedAt  DateTime?

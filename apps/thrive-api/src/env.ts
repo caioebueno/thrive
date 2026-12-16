@@ -22,6 +22,8 @@ const EnvSchema = z.object({
   /** Sender for sign-in emails. onboarding@resend.dev only delivers to the Resend account owner until a domain is verified. */
   EMAIL_FROM: z.string().min(3).default("Thrive <onboarding@resend.dev>"),
   ANTHROPIC_API_KEY: optionalKey,
+  /** Most a lookup may spend on Claude and web search, in dollars; a follow-up search round that would go past it is skipped. */
+  LOOKUP_COST_CAP_USD: z.coerce.number().positive().max(10).default(0.6),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

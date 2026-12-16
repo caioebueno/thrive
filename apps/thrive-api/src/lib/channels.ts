@@ -202,6 +202,8 @@ export interface SiteFindings {
 }
 
 const MAX_PHONES_PER_PAGE = 3;
+/** Files, not pages. */
+const ASSET = /\.(jpe?g|png|gif|webp|svg|ico|pdf|css|js|json|xml|webmanifest|zip|mp4)$/i;
 
 /** Paths on the owner's own site worth reading for more sales links. */
 const SALES_PATH = /(order|menu|shop|store|buy|book|reserv|appointment|schedule|contact|catering|deliver|pickup|links?)(\b|[-_/.]|$)/i;
@@ -224,7 +226,8 @@ export function extractFromSite(html: string, pageUrl: string): SiteFindings {
   // A page with many numbers lists other locations or staff: none of them is clearly this business's.
   const phoneLinks = new Set([...html.matchAll(/href\s*=\s*["']tel:([^"']+)["']/gi)].map((m) => m[1]!.replace(/\D/g, "")));
   const takePhones = phoneLinks.size <= MAX_PHONES_PER_PAGE;
-  const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]!.trim()));
+  // Links people click, not <link> tags for icons and stylesheets.
+  const hrefs = [...html.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]!.trim()));
 
   for (const href of hrefs) {
     const lower = href.toLowerCase();
@@ -253,7 +256,7 @@ export function extractFromSite(html: string, pageUrl: string): SiteFindings {
       if (p) places.push({ kind: "whatsapp", name: "WhatsApp", label: DEFAULT_LABEL.whatsapp, phone: p.e164, confidence: "high", origin: "website" });
       continue;
     }
-    if (/gift-?cards?|egift/i.test(abs.pathname)) continue;
+    if (/gift-?cards?|egift/i.test(abs.pathname) || ASSET.test(abs.pathname)) continue;
     const platform = platformFor(abs.toString());
     if (platform) {
       places.push({
@@ -296,7 +299,11 @@ export function placeKey(c: Pick<Candidate, "kind" | "url" | "phone">): string {
     const social = socialProfile(c.url);
     if (social) return `${social.name}:${social.handle}`.toLowerCase();
     const host = bareHost(u.hostname);
-    return platformFor(c.url) || isLinkInBio(c.url) ? `${host}/${u.pathname.split("/")[1] ?? ""}`.toLowerCase() : host;
+    // The first part of the path names the store; a language part ("/en/store/...") is skipped.
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (/^[a-z]{2}(-[a-z]{2})?$/i.test(parts[0] ?? "")) parts.shift();
+    if (!platformFor(c.url) && !isLinkInBio(c.url)) return host;
+    return `${host}/${parts[0] ?? ""}/${/^(store|business|restaurant|menu|shop|brand|r|venues?)$/i.test(parts[0] ?? "") ? (parts[1] ?? "") : ""}`.toLowerCase();
   } catch {
     return c.url.toLowerCase();
   }

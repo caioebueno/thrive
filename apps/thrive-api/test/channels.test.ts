@@ -54,6 +54,12 @@ describe("extractFromSite", () => {
     expect(bios).toEqual(["https://linktr.ee/thrivekitchen"]);
   });
 
+  it("skips icons and other files linked in the page head", () => {
+    const html = `<link rel="icon" href="https://shop.square.site/square.ico"><a href="https://shop.square.site/logo.png">Logo</a>
+      <a href="https://shop.square.site/">Order</a>`;
+    expect(extractFromSite(html, "https://thrive.com/").places.map((p) => p.url)).toEqual(["https://shop.square.site/"]);
+  });
+
   it("skips gift card links, and phones on pages that list many locations", () => {
     const many = ["+12125550101", "+12125550102", "+12125550103", "+12125550104"].map((n) => `<a href="tel:${n}">${n}</a>`).join("");
     const { places } = extractFromSite(`${many}<a href="https://order.toasttab.com/egiftcards/thrive">Gift</a>`, "https://thrive.com/locations");
@@ -99,6 +105,15 @@ describe("dedupe", () => {
       { kind: "phone", name: "Phone", label: "Calls", phone: "+19735550142", confidence: "medium", origin: "search" },
     ]);
     expect(out.map((c) => `${c.kind}:${c.confidence}`)).toEqual(["delivery_app:high", "phone:high"]);
+  });
+
+  it("merges a store link with a language part or extra query", () => {
+    const out = dedupe([
+      { kind: "delivery_app", name: "DoorDash", label: "Delivery", url: "https://www.doordash.com/store/bbb-24861883/?event_type=autocomplete", confidence: "medium", origin: "search" },
+      { kind: "delivery_app", name: "DoorDash", label: "Delivery", url: "https://www.doordash.com/en/store/bbb-24861883/", confidence: "medium", origin: "search" },
+      { kind: "delivery_app", name: "DoorDash", label: "Delivery", url: "https://www.doordash.com/store/other-1/", confidence: "medium", origin: "search" },
+    ]);
+    expect(out).toHaveLength(2);
   });
 
   it("merges the same profile from the website, link-in-bio and search", () => {
