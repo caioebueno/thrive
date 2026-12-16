@@ -14,6 +14,13 @@ export interface UserRecord {
   step: Step;
 }
 
+export interface ConnectionRecord {
+  metaUserId: string;
+  accessTokenEnc: string;
+  adAccountId: string | null;
+  pageId: string | null;
+}
+
 export interface MeRecord extends UserRecord {
   business: { id: string; name: string } | null;
 }
@@ -28,6 +35,20 @@ export interface AuthStore {
   /** Marks this link and every other unused link for the email as used, creates the user if new, records the login. */
   consumeLink(linkId: string, email: string, now: Date): Promise<UserRecord>;
   findMe(userId: string): Promise<MeRecord | null>;
+
+  getStep(userId: string): Promise<Step | null>;
+  setStep(userId: string, step: Step): Promise<void>;
+  getConnection(userId: string): Promise<ConnectionRecord | null>;
+  /** Saves a new Facebook connection (replacing any earlier one) and clears the old ad account and page choice. */
+  saveConnection(
+    userId: string,
+    c: { metaUserId: string; accessTokenEnc: string; tokenExpiresAt: Date | null; scopes: string[] },
+  ): Promise<void>;
+  saveSelection(
+    userId: string,
+    s: { adAccountId: string; adAccountName: string; adAccountCurrency: string; pageId: string; pageName: string },
+  ): Promise<void>;
+  deleteConnection(userId: string): Promise<void>;
 }
 
 export function prismaStore(db: PrismaClient): AuthStore {
@@ -75,6 +96,34 @@ export function prismaStore(db: PrismaClient): AuthStore {
         where: { id: userId },
         select: { id: true, email: true, step: true, business: { select: { id: true, name: true } } },
       });
+    },
+
+    async getStep(userId) {
+      return (await db.user.findUnique({ where: { id: userId }, select: { step: true } }))?.step ?? null;
+    },
+
+    async setStep(userId, step) {
+      await db.user.update({ where: { id: userId }, data: { step } });
+    },
+
+    async getConnection(userId) {
+      return db.metaConnection.findUnique({
+        where: { userId },
+        select: { metaUserId: true, accessTokenEnc: true, adAccountId: true, pageId: true },
+      });
+    },
+
+    async saveConnection(userId, c) {
+      const data = { ...c, adAccountId: null, adAccountName: null, adAccountCurrency: null, pageId: null, pageName: null };
+      await db.metaConnection.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+    },
+
+    async saveSelection(userId, sel) {
+      await db.metaConnection.update({ where: { userId }, data: sel });
+    },
+
+    async deleteConnection(userId) {
+      await db.metaConnection.deleteMany({ where: { userId } });
     },
   };
 }

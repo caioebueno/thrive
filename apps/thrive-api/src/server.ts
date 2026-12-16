@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   const { PrismaClient } = await import("@prisma/client");
   const { prismaStore } = await import("./lib/store.js");
   const { resendMailer } = await import("./lib/email.js");
+  const { graphClient } = await import("./lib/meta.js");
   const e = env();
   const db = new PrismaClient();
   const app = await buildServer({
@@ -57,6 +58,16 @@ async function main(): Promise<void> {
       store: prismaStore(db),
       mailer: e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null,
       webUrl: e.WEB_URL.replace(/\/$/, ""),
+      tokenKey: e.TOKEN_ENC_KEY,
+      meta:
+        e.META_APP_ID && e.META_APP_SECRET && e.META_CONFIG_ID
+          ? {
+              client: graphClient({ appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, version: e.META_GRAPH_VERSION }),
+              appId: e.META_APP_ID,
+              configId: e.META_CONFIG_ID,
+              graphVersion: e.META_GRAPH_VERSION,
+            }
+          : null,
     },
   });
   app.addHook("onClose", async () => db.$disconnect());

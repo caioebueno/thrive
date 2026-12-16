@@ -76,6 +76,8 @@ model MetaConnection {
   scopes         String[]
   adAccountId    String?
   adAccountName  String?
+  /// ISO 4217 code of the chosen ad account; budgets are in this currency
+  adAccountCurrency String?
   pageId         String?
   pageName       String?
   createdAt      DateTime  @default(now())

@@ -1,4 +1,5 @@
 import type { Mailer } from "./lib/email.js";
+import type { MetaClient } from "./lib/meta.js";
 import type { AuthStore } from "./lib/store.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
@@ -8,6 +9,10 @@ export interface AppDeps {
   mailer: Mailer | null;
   /** thrive-web's address. Emailed links and redirects point here, so the session cookie is set on the web app's domain. */
   webUrl: string;
+  /** null when META_APP_ID, META_APP_SECRET or META_CONFIG_ID isn't set: Facebook routes then fail with 503 not_configured. */
+  meta: { client: MetaClient; appId: string; configId: string; graphVersion: string } | null;
+  /** 64 hex chars; encrypts Meta tokens at rest. */
+  tokenKey: string;
   now?: () => Date;
 }
 

@@ -4,8 +4,11 @@ import { Logo } from "../Logo";
 import { pickArt } from "./Arts";
 import s from "./auth.module.css";
 
-/** Log in, sign up and check email: form on the left, one of the 4 arts on the right, picked at random each visit. */
-export function AuthShell({ children }: { children: ReactNode }) {
+/**
+ * Form on the left; on the right one of the 4 arts, picked at random each visit,
+ * or `aside` (the setup steps) when given.
+ */
+export function AuthShell({ children, aside, asideLabel }: { children: ReactNode; aside?: ReactNode; asideLabel?: string }) {
   const Art = pickArt();
   return (
     <div className={s.shell}>
@@ -22,8 +25,8 @@ export function AuthShell({ children }: { children: ReactNode }) {
         <span aria-hidden="true">·</span>
         <Link href="/help">Help</Link>
       </footer>
-      <aside className={s.side} aria-label="What Thrive does">
-        <Art />
+      <aside className={s.side} aria-label={asideLabel ?? "What Thrive does"}>
+        {aside ?? <Art />}
       </aside>
     </div>
   );
