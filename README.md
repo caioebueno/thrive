@@ -5,7 +5,7 @@ Monorepo for Thrive (pnpm workspaces + Turborepo).
 ## Layout
 
 - `apps/thrive-api` — Fastify + Prisma API for the onboarding flow (auth, Facebook connect, business lookup, budget, setup).
-- `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001.
+- `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001. Deployed on Vercel (project `thrive-web`, root `apps/thrive-web`) at https://thrive-web-alpha.vercel.app; pushes to `main` deploy to production, other branches get previews.
 - `packages/` — shared packages (none yet).
 
 ## Getting started
