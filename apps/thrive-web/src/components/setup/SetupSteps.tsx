@@ -1,0 +1,27 @@
+import s from "./setup.module.css";
+
+const STEPS = [
+  { title: "Connect Facebook", sub: "Where your ads will run" },
+  { title: "Your business", sub: "We look you up online" },
+  { title: "Set a budget", sub: "The most you’ll spend a week" },
+];
+
+/** Right side of every setup screen. `current` is 1, 2 or 3. */
+export function SetupSteps({ current }: { current: 1 | 2 | 3 }) {
+  return (
+    <div className={s.steps}>
+      <p className={`serif ${s.stepsTitle}`}>A few steps from you. We handle the rest.</p>
+      <ol>
+        {STEPS.map((step, i) => (
+          <li key={step.title} className={s.step} aria-current={i + 1 === current ? "step" : undefined}>
+            <span className={s.stepNum}>{i + 1}</span>
+            <span className={s.stepText}>
+              <strong>{step.title}</strong>
+              <span>{step.sub}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
