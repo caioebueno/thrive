@@ -1,0 +1,77 @@
+/* Thrive tokens (design system "Thrive", light theme) */
+:root {
+  --paper: #ffffff;
+  --ink: #1c1c1c;
+  --ink-muted: #6b6b6b;
+  --hairline: #ececea;
+  --green: #2f7d4f;
+  --green-hover: #276a43;
+  --green-soft: #e6f2ea;
+  --on-green: #ffffff;
+  --field-border: #8a8a85;
+  --error: #b3261e;
+  --error-soft: #fbeceb;
+  --disabled-bg: #e6e6df;
+  --disabled-ink: #a3a39c;
+
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-6: 48px;
+  --space-8: 64px;
+
+  --radius-sm: 6px;
+  --radius-field: 10px;
+  --radius-md: 12px;
+  --radius-panel: 16px;
+  --radius-full: 22px;
+  --button-height: 44px;
+
+  --focus-ring: 0 0 0 2px var(--paper), 0 0 0 4px var(--green);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.serif {
+  font-family: var(--font-serif), Georgia, serif;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}

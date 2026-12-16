@@ -5,7 +5,7 @@ Monorepo for Thrive (pnpm workspaces + Turborepo).
 ## Layout
 
 - `apps/thrive-api` — Fastify + Prisma API for the onboarding flow (auth, Facebook connect, business lookup, budget, setup).
-- `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001.
+- `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001. Deployed on Vercel (project `thrive-web`, root `apps/thrive-web`) at https://thrive-web-alpha.vercel.app; pushes to `main` deploy to production, other branches get previews.
 - `packages/` — shared packages (none yet).
 
 ## Getting started
@@ -27,11 +27,7 @@ pnpm dev
 
 ## Deploying thrive-api to Railway
 
-Live at https://thrive-api-production-9d3b8036.up.railway.app (Railway project "Thrive", service `thrive-api`, alongside Postgres and Redis). Deploy the current checkout with:
-
-```bash
-railway up --service thrive-api --ci
-```
+Live at https://thrive-api-production-9d3b8036.up.railway.app (Railway project "Thrive", service `thrive-api`, alongside Postgres and Redis). The service is connected to GitHub `caioebueno/thrive`, so every push to `main` deploys automatically. To deploy an uncommitted local checkout instead, run `railway up --service thrive-api --ci`.
 
 Service settings (set on Railway, not in a file):
 
