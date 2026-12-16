@@ -24,3 +24,21 @@ pnpm dev
 ## Scripts
 
 - `pnpm dev` / `pnpm build` / `pnpm test` / `pnpm lint` / `pnpm typecheck` — run through Turbo across all workspaces.
+
+## Deploying thrive-api to Railway
+
+Live at https://thrive-api-production-9d3b8036.up.railway.app (Railway project "Thrive", service `thrive-api`, alongside Postgres and Redis). Deploy the current checkout with:
+
+```bash
+railway up --service thrive-api --ci
+```
+
+Service settings (set on Railway, not in a file):
+
+- Root directory: `/` (repo root)
+- Build: `pnpm --filter thrive-api exec prisma generate && pnpm --filter thrive-api build`
+- Pre-deploy: `pnpm --filter thrive-api exec prisma migrate deploy`
+- Start: `pnpm --filter thrive-api start`
+- Health check: `/health`
+
+Variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `REDIS_URL=${{Redis.REDIS_URL}}`, `NODE_ENV`, `SESSION_SECRET`, `TOKEN_ENC_KEY`, `APP_URL`, `WEB_URL`. Meta, Resend and Anthropic keys are optional until those features are used.

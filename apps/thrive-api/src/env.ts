@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { ApiError } from "./lib/errors.js";
+
+// Third-party keys are optional so the server can boot before they exist.
+// Features that need one call requireKey(), which fails with 503 not_configured.
+const optionalKey = z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).optional());
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -9,12 +14,12 @@ const EnvSchema = z.object({
   TOKEN_ENC_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "must be 32 bytes as 64 hex chars"),
   APP_URL: z.string().url(),
   WEB_URL: z.string().url(),
-  META_APP_ID: z.string().min(1),
-  META_APP_SECRET: z.string().min(1),
-  META_CONFIG_ID: z.string().min(1),
+  META_APP_ID: optionalKey,
+  META_APP_SECRET: optionalKey,
+  META_CONFIG_ID: optionalKey,
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default("v21.0"),
-  RESEND_API_KEY: z.string().min(1),
-  ANTHROPIC_API_KEY: z.string().min(1),
+  RESEND_API_KEY: optionalKey,
+  ANTHROPIC_API_KEY: optionalKey,
 });
 
 export type Env = z.infer<typeof EnvSchema>;
@@ -32,4 +37,15 @@ let cached: Env | undefined;
 export function env(): Env {
   cached ??= loadEnv();
   return cached;
+}
+
+type OptionalKey = "META_APP_ID" | "META_APP_SECRET" | "META_CONFIG_ID" | "RESEND_API_KEY" | "ANTHROPIC_API_KEY";
+
+/** Returns a third-party key, or throws 503 not_configured if it isn't set. */
+export function requireKey(name: OptionalKey): string {
+  const value = env()[name];
+  if (!value) {
+    throw new ApiError(503, "not_configured", `${name} is not set on the server`, undefined, { key: name });
+  }
+  return value;
 }
