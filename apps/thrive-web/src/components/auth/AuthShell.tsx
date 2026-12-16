@@ -8,7 +8,18 @@ import s from "./auth.module.css";
  * Form on the left; on the right one of the 4 arts, picked at random each visit,
  * or `aside` (the setup steps) when given.
  */
-export function AuthShell({ children, aside, asideLabel }: { children: ReactNode; aside?: ReactNode; asideLabel?: string }) {
+export function AuthShell({
+  children,
+  aside,
+  asideLabel,
+  steady,
+}: {
+  children: ReactNode;
+  aside?: ReactNode;
+  asideLabel?: string;
+  /** Screens start at the same height, so moving between them doesn't make the title jump. */
+  steady?: boolean;
+}) {
   const Art = pickArt();
   return (
     <div className={s.shell}>
@@ -16,7 +27,9 @@ export function AuthShell({ children, aside, asideLabel }: { children: ReactNode
         <Logo />
       </header>
       <main className={s.main}>
-        <div className={s.form}>{children}</div>
+        <div className={s.form} data-steady={steady || undefined}>
+          {children}
+        </div>
       </main>
       <footer className={s.footer}>
         <Link href="/privacy">Privacy</Link>
