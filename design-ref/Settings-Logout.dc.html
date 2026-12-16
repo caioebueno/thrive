@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Log out</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Fraunces:opsz,wght@9..144,400;9..144,500&display=swap">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:#1c1c1c;background:#fff}
+a{color:#1c1c1c}a:hover{color:#000}
+.quiet{font:inherit;background:none;border:0;padding:0;cursor:pointer;color:#1c1c1c;font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.act{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:0 16px;border-radius:10px;border:0;background:#1c1c1c;color:#fff;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center}
+.act:hover{color:#fff}
+.act2{font:inherit;font-size:14px;font-weight:600;min-height:40px;padding:0 14px;border-radius:10px;border:1.5px solid #d4d4cc;background:#fff;color:#1c1c1c;cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center}
+.none{font-size:13.5px;color:#6b6b63;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;min-height:40px}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:20px;padding:16px 0;border-top:1.5px solid #e6e6df}
+.head{font:inherit;font-size:16.5px;line-height:1.45;text-align:left;background:none;border:0;padding:6px 8px;margin:-6px -8px;border-radius:8px;cursor:pointer;color:#1c1c1c;display:flex;align-items:center;gap:10px}
+.head:hover{background:#efefe9}
+.k{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#6b6b63}
+.det{grid-column:2 / 4;font-size:15px;line-height:1.5;color:#3d3d38;display:flex;flex-direction:column;gap:12px;padding-bottom:4px}
+</style>
+<style>
+.day{display:flex;align-items:center;gap:16px;font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#6b6b63}
+.day::before,.day::after{content:"";flex:1;height:1px;background:#e6e6df}
+.ai{display:block}
+.av{width:32px;height:32px;border-radius:16px;background:#1c1c1c;color:#fff;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.ttl{margin:0;font-family:Fraunces,Georgia,serif;font-weight:400;font-size:30px;line-height:1.25;letter-spacing:-.015em}
+.p{margin:0;font-size:16.5px;line-height:1.6;color:#2b2b27}
+.sec{font-size:11.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:#6b6b63}
+.num{font-family:Fraunces,Georgia,serif;font-size:30px;line-height:1}
+.sm{font-size:13.5px;color:#6b6b63}
+.me{align-self:flex-end;max-width:70%;background:#f1f1ec;border-radius:18px 18px 4px 18px;padding:11px 16px;font-size:15.5px;line-height:1.45}
+.adv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:center;padding:14px 0;border-top:1px solid #efefe9}
+.done{font-size:13.5px;color:#2f7d4f;font-weight:600;white-space:nowrap}
+.chip2{font:inherit;font-size:13.5px;padding:8px 14px;border-radius:18px;border:1px solid #deded6;background:#fff;color:#3d3d38;cursor:pointer}
+</style>
+<style>
+.vtag{font-size:11.5px;color:#a3a39b;display:flex;align-items:center;gap:6px}
+.vis{display:flex;flex-direction:column;gap:12px;padding:20px 0 4px}
+.lbl2{font-size:13px;color:#6b6b63}
+.zitems>div:first-child{border-top:0!important}
+</style>
+</helmet>
+<div style="background:#fafaf7;padding:64px 80px 96px;display:flex;flex-direction:column;gap:32px">
+<div style="display:flex;flex-direction:column;gap:12px"><h1 class="ttl" style="margin:0;font-size:40px;line-height:48px;font-weight:400">Settings · Log out</h1><p style="margin:0;font-size:16px;line-height:24px;color:#6b6b6b;max-width:64ch">One tap, no confirm. They land on the normal Log in screen.</p></div>
+<div style="display:grid;grid-template-columns:repeat(4,400px);gap:40px;align-items:start"><div style="display:flex;flex-direction:column;gap:12px"><div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:20px;font-weight:600;line-height:28px">Default</span><span style="font-size:14px;color:#6b6b6b">Quiet, at the bottom of Settings.</span></div><div style="width:400px"><div style="padding-top:32px;border-top:1px solid #ececea"><span style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;margin-left:-12px;border-radius:20px;font-size:14px;font-weight:500;color:#6b6b6b;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><polyline points='16 17 21 12 16 7'/><line x1='21' y1='12' x2='9' y2='12'/></svg>Log out</span></div></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:20px;font-weight:600;line-height:28px">Hover</span><span style="font-size:14px;color:#6b6b6b">Light background, ink text.</span></div><div style="width:400px"><div style="padding-top:32px;border-top:1px solid #ececea"><span style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;margin-left:-12px;border-radius:20px;font-size:14px;font-weight:500;color:#6b6b6b;background:#f4f4f0;color:#1c1c1c"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><polyline points='16 17 21 12 16 7'/><line x1='21' y1='12' x2='9' y2='12'/></svg>Log out</span></div></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:20px;font-weight:600;line-height:28px">Focus</span><span style="font-size:14px;color:#6b6b6b">Keyboard ring, same as everywhere.</span></div><div style="width:400px"><div style="padding-top:32px;border-top:1px solid #ececea"><span style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;margin-left:-12px;border-radius:20px;font-size:14px;font-weight:500;color:#6b6b6b;color:#1c1c1c;box-shadow:0 0 0 2px #fff,0 0 0 4px #2f7d4f"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/><polyline points='16 17 21 12 16 7'/><line x1='21' y1='12' x2='9' y2='12'/></svg>Log out</span></div></div></div><div style="display:flex;flex-direction:column;gap:12px"><div style="display:flex;flex-direction:column;gap:4px"><span style="font-size:20px;font-weight:600;line-height:28px">Logging out</span><span style="font-size:14px;color:#6b6b6b">No confirm. It's safe and easy to undo by logging in.</span></div><div style="width:400px"><div style="padding-top:32px;border-top:1px solid #ececea"><span style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 12px;margin-left:-12px;border-radius:20px;font-size:14px;font-weight:500;color:#6b6b6b;color:#1c1c1c"><span style="width:14px;height:14px;border-radius:50%;border:2px solid #c9dfd1;border-top-color:#2f7d4f;display:inline-block"></span>Logging out…</span></div></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1920,"height":600}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
