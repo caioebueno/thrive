@@ -19,7 +19,8 @@ export const STEP_PATH: Record<Step, string> = {
   business: "/setup/business",
   budget: "/setup/budget",
   setting_up: "/setup/setting-up",
-  ready: "/",
+  // The app home. A placeholder until the daily feed exists.
+  ready: "/journal",
 };
 
 // The last /v1/me answer, kept across setup screens so the next one can show at once.

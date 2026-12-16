@@ -1,5 +1,7 @@
 import type { AppDeps } from "../src/deps.js";
-import type { Mailer, SignInEmail } from "../src/lib/email.js";
+import type { Mailer, SetupReadyEmail, SignInEmail } from "../src/lib/email.js";
+import type { SetupPatch, SetupRecord, SetupStore } from "../src/lib/setupStore.js";
+import { inlineSetupQueue } from "../src/jobs/setup.worker.js";
 import type { Step } from "../src/lib/onboarding.js";
 import type { MetaAdAccount, MetaClient, MetaPage } from "../src/lib/meta.js";
 import type { AuthStore, ConnectionRecord, LinkRecord, MeRecord } from "../src/lib/store.js";
@@ -74,12 +76,18 @@ export function memoryStore(clock: () => Date) {
 
 export function fakeMailer() {
   const sent: SignInEmail[] = [];
+  const ready: SetupReadyEmail[] = [];
+  const state = { readyError: null as Error | null };
   const mailer: Mailer = {
     async sendSignInLink(e) {
       sent.push(e);
     },
+    async sendSetupReady(e) {
+      if (state.readyError) throw state.readyError;
+      ready.push(e);
+    },
   };
-  return { mailer, sent };
+  return { mailer, sent, ready, state };
 }
 
 export const account = (over: Partial<MetaAdAccount> = {}): MetaAdAccount => ({
@@ -110,6 +118,9 @@ export function fakeMeta() {
     minDaily: 100 as number | null,
     minDailyError: null as Error | null,
     minDailyCalls: [] as string[],
+    /** Campaigns setup made: [adAccountId, name] */
+    campaigns: [] as { adAccountId: string; name: string }[],
+    campaignError: null as Error | null,
   };
   const client: MetaClient = {
     async exchangeCode(code, redirectUri) {
@@ -138,6 +149,11 @@ export function fakeMeta() {
     },
     async revoke(token) {
       state.revoked.push(token);
+    },
+    async createPausedCampaign(_t, adAccountId, name) {
+      if (state.campaignError) throw state.campaignError;
+      state.campaigns.push({ adAccountId, name });
+      return `cmp_${state.campaigns.length}`;
     },
   };
   return { client, state };
@@ -234,6 +250,45 @@ export function memoryBusinessStore(clock: () => Date) {
   return { store, businesses, lookups, places, support, budgets };
 }
 
+/** In-memory SetupStore with the same rules as the Prisma one. */
+export function memorySetupStore() {
+  const rows = new Map<string, SetupRecord>();
+  let seq = 0;
+  const store: SetupStore = {
+    async get(userId) {
+      const r = [...rows.values()].find((x) => x.userId === userId);
+      return r ? structuredClone(r) : null;
+    },
+    async getById(id) {
+      const r = rows.get(id);
+      return r ? structuredClone(r) : null;
+    },
+    async start(userId, at) {
+      const old = [...rows.values()].find((x) => x.userId === userId);
+      const row: SetupRecord = {
+        id: old?.id ?? `setup_${++seq}`,
+        userId,
+        status: "running",
+        attempt: (old?.attempt ?? 0) + 1,
+        steps: [],
+        error: null,
+        metaCampaignId: old?.metaCampaignId ?? null,
+        startedAt: at,
+        finishedAt: null,
+        emailedAt: old?.emailedAt ?? null,
+      };
+      rows.set(row.id, row);
+      return structuredClone(row);
+    },
+    async update(id, patch: SetupPatch) {
+      const r = rows.get(id);
+      if (!r) throw new Error("no setup");
+      Object.assign(r, structuredClone(patch));
+    },
+  };
+  return { store, rows };
+}
+
 /** Pages by URL; anything else fails like a dead site. */
 export function fakeWeb(pages: Record<string, Partial<FetchedPage>> = {}) {
   const requested: string[] = [];
@@ -300,7 +355,9 @@ export function fakeSearcher() {
   return { searcher, state };
 }
 
-export async function testApp(overrides: Partial<AppDeps> & { searcher?: PlaceSearcher | null } = {}) {
+export async function testApp(
+  overrides: Partial<AppDeps> & { searcher?: PlaceSearcher | null; createPausedCampaign?: boolean } = {},
+) {
   let now = new Date("2026-12-16T12:00:00Z");
   const clock = () => now;
   const mem = memoryStore(clock);
@@ -309,7 +366,19 @@ export async function testApp(overrides: Partial<AppDeps> & { searcher?: PlaceSe
   const biz = memoryBusinessStore(clock);
   const web = fakeWeb();
   const search = fakeSearcher();
-  const { searcher: searcherOverride, ...depOverrides } = overrides;
+  const { searcher: searcherOverride, createPausedCampaign = false, ...depOverrides } = overrides;
+  const setup = memorySetupStore();
+  const setupQueue = inlineSetupQueue({
+    setup: setup.store,
+    auth: mem.store,
+    business: overrides.business ?? biz.store,
+    meta: meta.client,
+    tokenKey: TOKEN_KEY,
+    mailer: mail.mailer,
+    webUrl: WEB,
+    createPausedCampaign,
+    now: clock,
+  }, { held: true });
   const queue = inlineQueue({
     store: overrides.business ?? biz.store,
     fetchPage: overrides.fetchPage ?? web.fetchPage,
@@ -327,6 +396,8 @@ export async function testApp(overrides: Partial<AppDeps> & { searcher?: PlaceSe
       business: biz.store,
       lookups: queue,
       fetchPage: web.fetchPage,
+      setup: setup.store,
+      setups: setupQueue,
       ...depOverrides,
     },
   });
@@ -336,9 +407,16 @@ export async function testApp(overrides: Partial<AppDeps> & { searcher?: PlaceSe
     biz,
     web,
     search: search.state,
-    /** Waits for lookups started so far to finish. */
-    idle: () => queue.idle(),
+    /** Waits for lookups and setups started so far to finish. */
+    idle: async () => {
+      await queue.idle();
+      await setupQueue.idle();
+    },
+    setup: setup.rows,
+    setupJobs: setupQueue.jobs,
     sent: mail.sent,
+    readyEmails: mail.ready,
+    mail: mail.state,
     meta: meta.state,
     advance: (ms: number) => {
       now = new Date(now.getTime() + ms);

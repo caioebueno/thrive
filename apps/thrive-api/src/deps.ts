@@ -4,6 +4,8 @@ import type { AuthStore } from "./lib/store.js";
 import type { BusinessStore } from "./lib/businessStore.js";
 import type { PageFetcher } from "./lib/safeFetch.js";
 import type { LookupQueue } from "./jobs/lookup.worker.js";
+import type { SetupQueue } from "./jobs/setup.worker.js";
+import type { SetupStore } from "./lib/setupStore.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -21,6 +23,9 @@ export interface AppDeps {
   lookups: LookupQueue;
   /** Loads pages owners paste in "Add a place", refusing private addresses. */
   fetchPage: PageFetcher;
+  setup: SetupStore;
+  /** Runs setup after the budget step (BullMQ in production). */
+  setups: SetupQueue;
   now?: () => Date;
 }
 

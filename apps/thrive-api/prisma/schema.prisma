@@ -59,6 +59,7 @@ model User {
   metaConnection  MetaConnection?
   business        Business?
   supportRequests SupportRequest[]
+  setup           Setup?
 }
 
 model MagicLink {
@@ -187,4 +188,32 @@ model SupportRequest {
   createdAt DateTime       @default(now())
 
   @@index([userId])
+}
+
+enum SetupStatus {
+  running
+  ready
+  failed
+}
+
+/// The setup that runs after the budget step, while the owner sees "Setting up". One per user; Try again reuses it.
+model Setup {
+  id             String      @id @default(cuid())
+  userId         String      @unique
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status         SetupStatus @default(running)
+  /// 1 for the first run, +1 for each Try again
+  attempt        Int         @default(1)
+  /// What each part did: [{key, state, detail}]
+  steps          Json?
+  /// Why it failed, as a code the screen turns into a message
+  error          String?
+  /// The PAUSED campaign made on Meta, when SETUP_CREATE_PAUSED_CAMPAIGN is on
+  metaCampaignId String?
+  startedAt      DateTime    @default(now())
+  finishedAt     DateTime?
+  /// When the "first day is ready" email went out
+  emailedAt      DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 }
