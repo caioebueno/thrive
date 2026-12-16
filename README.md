@@ -27,11 +27,7 @@ pnpm dev
 
 ## Deploying thrive-api to Railway
 
-Live at https://thrive-api-production-9d3b8036.up.railway.app (Railway project "Thrive", service `thrive-api`, alongside Postgres and Redis). Deploy the current checkout with:
-
-```bash
-railway up --service thrive-api --ci
-```
+Live at https://thrive-api-production-9d3b8036.up.railway.app (Railway project "Thrive", service `thrive-api`, alongside Postgres and Redis). The service is connected to GitHub `caioebueno/thrive`, so every push to `main` deploys automatically. To deploy an uncommitted local checkout instead, run `railway up --service thrive-api --ci`.
 
 Service settings (set on Railway, not in a file):
 
