@@ -94,7 +94,7 @@ export function EmailForm({ mode, notice }: { mode: Mode; notice?: string }) {
             autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="you@yourrestaurant.com"
+            placeholder="you@yourbusiness.com"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);

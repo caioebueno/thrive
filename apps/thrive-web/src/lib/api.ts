@@ -49,11 +49,11 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
 export function emailProblem(value: string): string | null {
   const v = value.trim();
   if (!v) return "Enter your email address.";
-  if (!v.includes("@")) return "Add an @, like name@restaurant.com.";
+  if (!v.includes("@")) return "Add an @, like name@business.com.";
   const [local, domain = ""] = v.split("@");
-  if (!local) return "Add the part before @, like name@restaurant.com.";
-  if (!domain) return "Add the part after @, like name@restaurant.com.";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return "Check the part after @, like name@restaurant.com.";
+  if (!local) return "Add the part before @, like name@business.com.";
+  if (!domain) return "Add the part after @, like name@business.com.";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) return "Check the part after @, like name@business.com.";
   return null;
 }
 

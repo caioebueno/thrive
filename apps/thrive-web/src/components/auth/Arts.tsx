@@ -11,26 +11,26 @@ function ArtMorning() {
           <span className={s.dot} />
           Today · Mon
         </span>
-        <span className={`serif ${s.panelTitle}`}>Lunch is where your ads work best.</span>
-        <span className={s.muted}>68% of the people who found you came at lunch.</span>
+        <span className={`serif ${s.panelTitle}`}>Your Free quote ad works best.</span>
+        <span className={s.muted}>68% of the people who reached out came from it.</span>
         <div className={s.bars}>
           <div className={s.barRow}>
-            <span style={{ fontWeight: 500 }}>Lunch</span>
+            <span style={{ fontWeight: 500 }}>Free quote</span>
             <span className={s.barTrack}>
-              <span className={s.bar} style={{ background: "var(--green)", width: "calc(100% - 72px)" }} />
+              <span className={s.bar} style={{ background: "var(--green)", width: "calc(100% - 52px)" }} />
               68%
             </span>
           </div>
           <div className={s.barRow}>
-            <span style={{ color: "var(--ink-muted)" }}>Dinner</span>
+            <span style={{ color: "var(--ink-muted)" }}>Monthly plan</span>
             <span className={s.barTrack}>
-              <span className={s.bar} style={{ background: "var(--green-soft)", width: "calc(37% - 72px)" }} />
+              <span className={s.bar} style={{ background: "var(--green-soft)", width: "calc(37% - 52px)" }} />
               25%
             </span>
           </div>
         </div>
         <div className={s.rule} />
-        <span style={{ fontWeight: 600 }}>Move $3 a day from the burger to pizza</span>
+        <span style={{ fontWeight: 600 }}>Move $3 a day from Monthly plan to Free quote</span>
         <span className={s.muted}>Same total spend.</span>
         <div className={s.pills} aria-hidden="true">
           <span className={s.pill} style={{ background: "var(--green)", color: "var(--on-green)" }}>
@@ -46,10 +46,10 @@ function ArtMorning() {
 }
 
 const FEED = [
-  { day: "Today", title: "Lunch is where your ads work best.", opacity: 1, dot: true },
+  { day: "Today", title: "Your Free quote ad works best.", opacity: 1, dot: true },
   { day: "Sun", title: "31 people this week, 7 more than last.", opacity: 0.8 },
-  { day: "Sat", title: "We moved $3.60 from the burger to pizza.", opacity: 0.6 },
-  { day: "Fri", title: "5 of 6 orders came from within a mile.", opacity: 0.35 },
+  { day: "Sat", title: "We moved $3.60 from Monthly plan to Free quote.", opacity: 0.6 },
+  { day: "Fri", title: "5 of 6 results came from within a mile.", opacity: 0.35 },
 ];
 
 function ArtFeed() {
@@ -73,8 +73,8 @@ function ArtFeed() {
 
 const JARGON = [
   ["CTR 1.8%, CPM $7.40", "31 people tapped your ads this week."],
-  ["Frequency 4.2", "Most people have seen the salad ad 4 times."],
-  ["CPA $3.60 (ad set 2)", "Each burger order costs $3.60. Pizza costs $1.20."],
+  ["Frequency 4.2", "Most people have seen the Spring offer ad 4 times."],
+  ["CPA $3.60 (ad set 2)", "Each Monthly plan result costs $3.60. Free quote costs $1.20."],
   ["Learning limited", "Your ads are still warming up. That is normal."],
 ];
 
@@ -100,15 +100,15 @@ function ArtPlainWords() {
 }
 
 const DID = [
-  ["Paused the burger ad that brought no orders", "Tue · saved $4.40 a day"],
-  ["Moved its money to pizza", "Tue · same total"],
-  ["Launched the chicken wrap ad", "Thu · you approved it"],
+  ["Paused the Monthly plan ad that brought no results", "Tue · saved $4.40 a day"],
+  ["Moved its money to Free quote", "Tue · same total"],
+  ["Launched the Referral ad", "Thu · you approved it"],
 ];
 
 function ArtHandled() {
   return (
     <div className={s.art}>
-      <p className={`serif ${s.artTitle}`}>You run the restaurant. We run the ads.</p>
+      <p className={`serif ${s.artTitle}`}>You run the business. We run the ads.</p>
       <div className={s.stats}>
         <div className={s.panel}>
           <span className={`serif ${s.bigNum}`}>31</span>

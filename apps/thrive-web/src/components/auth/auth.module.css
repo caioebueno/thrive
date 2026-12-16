@@ -334,7 +334,7 @@
 
 .barRow {
   display: grid;
-  grid-template-columns: 84px 1fr;
+  grid-template-columns: 104px 1fr;
   gap: 12px;
   align-items: center;
   font-size: 14px;
