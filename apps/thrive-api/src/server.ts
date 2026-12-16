@@ -62,7 +62,9 @@ async function main(): Promise<void> {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     searcher = claudeSearcher(new Anthropic({ apiKey: e.ANTHROPIC_API_KEY }));
   }
-  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher });
+  const { DEFAULT_LIMITS } = await import("./lib/crawl.js");
+  const limits = { ...DEFAULT_LIMITS, costCapMicros: Math.round(e.LOOKUP_COST_CAP_USD * 1e6) };
+  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher, limits });
   const app = await buildServer({
     sessionSecret: e.SESSION_SECRET,
     logger: true,

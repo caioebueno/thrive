@@ -5,7 +5,7 @@ import { DEFAULT_LABEL, KINDS, type Candidate, type Confidence, type Kind } from
 
 export const SEARCH_MODEL = "claude-opus-5-5";
 /** Most web searches one lookup may run. Each costs $0.01, plus the result pages it reads. */
-export const MAX_SEARCHES = 10;
+export const MAX_SEARCHES = 8;
 /** The whole search, all rounds together, stops after this long. */
 export const SEARCH_TIME_LIMIT_MS = 90_000;
 /** Most request rounds per lookup (a long search turn can pause and continue). */
@@ -20,6 +20,12 @@ export interface SearchInput {
   known: Pick<Candidate, "kind" | "name" | "url" | "phone">[];
   /** "What did we miss?" text. */
   hint?: string;
+  /** Clues found so far to search for (a handle, a phone, another name): a follow-up round. */
+  follow?: string[];
+  /** Most web searches for this round; MAX_SEARCHES when not set. */
+  maxSearches?: number;
+  /** When the whole lookup has to stop (epoch ms); this round ends by then. */
+  deadline?: number;
 }
 
 export interface SearchUsage {
@@ -38,6 +44,8 @@ export interface SearchResult {
   places: Candidate[];
   /** Other pages of theirs found online (website, link-in-bio), read next for the links they show. */
   pages: string[];
+  /** Other identifiers of the business seen in results: handles, phones, emails, other names. */
+  clues: { type: "handle" | "phone" | "email" | "name"; value: string }[];
   usage: SearchUsage;
 }
 
@@ -79,6 +87,8 @@ Rules:
 - confidence: "high" when the page clearly is this business (same name plus a matching website, phone, address or handle); "medium" when the name matches and nothing contradicts it; "low" when unsure.
 - name is what the owner would recognise, e.g. "DoorDash", "Your website", "Etsy", "Instagram", "WhatsApp". label is 1 to 3 words for how people buy there, e.g. "Delivery", "Online orders", "Bookings", "Messages", "Quotes", "Calls".
 - In pages, list their own pages you found that list links to where they sell, such as their website or a link-in-bio page, so they can be read. Don't put sales channels there.
+- In clues, list other identifiers of this business you saw in results and didn't follow: handles, phone numbers, emails, other names it trades under.
+- When you're given clues to follow, run targeted searches for them (for example the phone number with the name, or the @handle) and report what they lead to.
 - Don't repeat places listed as already found.
 - When you're done searching, call report_places exactly once with everything you found. Call it with empty lists if you found nothing new.`;
 
@@ -89,8 +99,18 @@ const REPORT_TOOL: Anthropic.Beta.BetaTool = {
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["places", "pages"],
+    required: ["places", "pages", "clues"],
     properties: {
+      clues: {
+        type: "array",
+        description: "Other identifiers of this business seen in results.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "value"],
+          properties: { type: { type: "string", enum: ["handle", "phone", "email", "name"] }, value: { type: "string" } },
+        },
+      },
       pages: {
         type: "array",
         description: "Their own website or link-in-bio pages, which list links to where they sell.",
@@ -136,7 +156,12 @@ export function describe(input: SearchInput): string {
     );
   }
   if (input.hint) lines.push(`The owner says we missed these: "${input.hint}"`);
-  lines.push("Find every online presence of theirs and every other place where their customers can buy from them, then call report_places.");
+  if (input.follow?.length) {
+    lines.push(`Clues found so far to follow:\n${input.follow.map((f) => `- ${f}`).join("\n")}`);
+    lines.push("Search for these clues and report any new places where customers can buy from them, then call report_places.");
+  } else {
+    lines.push("Find every online presence of theirs and every other place where their customers can buy from them, then call report_places.");
+  }
   return lines.join("\n\n");
 }
 
@@ -155,7 +180,7 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
         fallback_used: false,
       };
       const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: describe(input) }];
-      const deadline = Date.now() + (opts.timeoutMs ?? SEARCH_TIME_LIMIT_MS);
+      const deadline = Math.min(input.deadline ?? Infinity, Date.now() + (opts.timeoutMs ?? SEARCH_TIME_LIMIT_MS));
 
       for (let round = 0; round < MAX_ROUNDS; round++) {
         const left = deadline - Date.now();
@@ -169,7 +194,7 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
             thinking: { type: "adaptive" },
             output_config: { effort: "medium" },
             system: SYSTEM,
-            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: MAX_SEARCHES }, REPORT_TOOL],
+            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: input.maxSearches ?? MAX_SEARCHES }, REPORT_TOOL],
             tool_choice: { type: "auto" },
             messages,
           },
@@ -192,12 +217,12 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
 
         if (res.stop_reason === "refusal") {
           usage.refused = true;
-          return { places: [], pages: [], usage };
+          return { places: [], pages: [], clues: [], usage };
         }
         const report = res.content.find(
           (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use" && b.name === "report_places",
         );
-        if (report) return { places: toCandidates(report.input), pages: toPages(report.input), usage };
+        if (report) return { places: toCandidates(report.input), pages: toPages(report.input), clues: toClues(report.input), usage };
         if (res.stop_reason === "pause_turn") {
           messages.push({ role: "assistant", content: res.content });
           continue;
@@ -206,8 +231,36 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
         messages.push({ role: "assistant", content: res.content });
         messages.push({ role: "user", content: "Call report_places now with what you found." });
       }
-      return { places: [], pages: [], usage };
+      return { places: [], pages: [], clues: [], usage };
     },
+  };
+}
+
+/** The clues list from the tool input: known types and short values only, at most 10. */
+export function toClues(input: unknown): SearchResult["clues"] {
+  const list = (input as { clues?: unknown })?.clues;
+  if (!Array.isArray(list)) return [];
+  const out: SearchResult["clues"] = [];
+  for (const raw of list as { type?: unknown; value?: unknown }[]) {
+    if (!raw || typeof raw.value !== "string" || raw.value.length > 120) continue;
+    if (raw.type === "handle" || raw.type === "phone" || raw.type === "email" || raw.type === "name") out.push({ type: raw.type, value: raw.value });
+  }
+  return out.slice(0, 10);
+}
+
+/** Adds up the usage of several search rounds. */
+export function addUsage(a: SearchUsage | null, b: SearchUsage): SearchUsage {
+  if (!a) return { ...b };
+  return {
+    model: b.model,
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    cache_creation_input_tokens: a.cache_creation_input_tokens + b.cache_creation_input_tokens,
+    cache_read_input_tokens: a.cache_read_input_tokens + b.cache_read_input_tokens,
+    web_search_requests: a.web_search_requests + b.web_search_requests,
+    rounds: a.rounds + b.rounds,
+    refused: a.refused || b.refused,
+    fallback_used: a.fallback_used || b.fallback_used,
   };
 }
 

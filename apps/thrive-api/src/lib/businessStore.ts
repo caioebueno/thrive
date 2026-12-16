@@ -44,6 +44,8 @@ export interface LookupPatch {
   status?: LookupStatus;
   checks?: Check[];
   usage?: unknown;
+  /** The crawl: which clue led to which place, for debugging. */
+  crawl?: unknown;
   costMicros?: number;
   error?: string | null;
   startedAt?: Date;
@@ -171,13 +173,14 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
     },
 
     async updateLookup(id, patch) {
-      const { checks, usage, ...rest } = patch;
+      const { checks, usage, crawl, ...rest } = patch;
       await db.lookup.update({
         where: { id },
         data: {
           ...rest,
           ...(checks ? { checks: checks as unknown as Prisma.InputJsonValue } : {}),
           ...(usage !== undefined ? { usage: usage as Prisma.InputJsonValue } : {}),
+          ...(crawl !== undefined ? { crawl: crawl as Prisma.InputJsonValue } : {}),
         },
       });
     },

@@ -146,7 +146,7 @@ export function fakeMeta() {
 /** In-memory BusinessStore with the same rules as the Prisma one. */
 export function memoryBusinessStore(clock: () => Date) {
   const businesses = new Map<string, BusinessRecord>();
-  const lookups = new Map<string, LookupRecord & { usage?: unknown; costMicros?: number; error?: string | null }>();
+  const lookups = new Map<string, LookupRecord & { usage?: unknown; crawl?: unknown; costMicros?: number; error?: string | null }>();
   const places = new Map<string, (PlaceRecord & { businessId: string; confirmed: boolean })[]>();
   const support: { userId: string; reason: string; contact: string }[] = [];
   const budgets = new Map<string, BudgetRecord>();
@@ -265,6 +265,9 @@ export function fakeSearcher() {
     places: [] as Candidate[],
     /** Their own pages search "found", read in pass 2. */
     pages: [] as string[],
+    clues: [] as { type: "handle" | "phone" | "email" | "name"; value: string }[],
+    /** Results for follow-up rounds, used in order; empty rounds after that. */
+    followUps: [] as { places?: Candidate[]; pages?: string[] }[],
     error: null as Error | null,
     searches: 4,
     inputs: [] as SearchInput[],
@@ -282,9 +285,14 @@ export function fakeSearcher() {
       }
       if (state.hold) await state.hold;
       if (state.error) throw state.error;
+      if (input.follow) {
+        const next = state.followUps.shift() ?? {};
+        return { places: (next.places ?? []).map((p) => ({ ...p })), pages: next.pages ?? [], clues: [], usage: usage({ web_search_requests: 2 }) };
+      }
       return {
         places: state.places.map((p) => ({ ...p })),
         pages: [...state.pages],
+        clues: [...state.clues],
         usage: usage({ web_search_requests: state.searches }),
       };
     },

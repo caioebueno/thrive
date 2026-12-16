@@ -13,9 +13,10 @@ import {
   type Candidate,
 } from "../lib/channels.js";
 import type { BusinessStore, Check, LookupRecord } from "../lib/businessStore.js";
-import { costMicros, type PlaceSearcher, type SearchUsage } from "../lib/placeSearch.js";
+import { addUsage, costMicros, type PlaceSearcher, type SearchUsage } from "../lib/placeSearch.js";
 import { normalizePresence, parsePhone } from "../lib/presence.js";
-import type { PageFetcher } from "../lib/safeFetch.js";
+import type { FetchedPage, PageFetcher } from "../lib/safeFetch.js";
+import { absorbPage, clueKey, DEFAULT_LIMITS, newCrawl, readLinks, searchClues, seed, type Clue, type CrawlLimits } from "../lib/crawl.js";
 
 // Finds where a business sells, in two passes:
 // 1. reads the pages the owner gave us without AI (website, its order and contact pages, link-in-bio),
@@ -40,7 +41,16 @@ export interface LookupDeps {
   /** null when ANTHROPIC_API_KEY isn't set: only the website is read. */
   searcher: PlaceSearcher | null;
   log?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
+  /** Crawl limits; DEFAULT_LIMITS when not set. */
+  limits?: CrawlLimits;
 }
+
+/**
+ * Searches in each follow-up round, and its likely cost as a share of the first round's. Follow-up rounds
+ * read as many result pages as the first one in real runs, so it's counted as a full round.
+ */
+const FOLLOW_UP_SEARCHES = 4;
+const FOLLOW_UP_SHARE = 1;
 
 const LINES = {
   website: "Reading your website",
@@ -75,29 +85,31 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
 
   let usage: SearchUsage | null = null;
   let error: string | null = null;
+  const limits = deps.limits ?? DEFAULT_LIMITS;
+  const deadline = Date.now() + limits.timeLimitMs;
+  const state = newCrawl(business.name);
+  const graph = () => ({ steps: state.steps, pages_read: state.pagesRead, stopped_by: state.stoppedBy });
   try {
     const existing = await store.listPlaces(business.id);
-    const found: Candidate[] = [];
     const presence = normalizePresence(business.presence ?? "");
-    const read = new Set<string>();
-    let website: string | undefined;
 
+    // What the owner typed starts the crawl, and counts as theirs.
     if (presence.type === "url") {
       await set("website", "running");
-      website = presence.url;
-      const own = await readOwnPages(deps.fetchPage, [presence.url], read, null, log);
-      if (own.home) {
-        website = own.home.url;
-        found.push({ kind: "website", name: "Your website", label: own.home.label, url: own.home.url, confidence: "high", origin: "input" });
-      }
-      found.push(...own.places);
-      await set("website", "done");
+      seed(state, "url", presence.url);
     } else if (presence.type === "phone") {
-      found.push({ kind: "phone", name: "Phone", label: DEFAULT_LABEL.phone, phone: presence.e164, confidence: "high", origin: "input" });
-    } else if (presence.type === "handle" && presence.url && presence.network) {
-      // A profile link the owner typed is theirs; Instagram and the others can't be read, so it isn't fetched.
-      found.push({ kind: "social_profile", name: presence.network, label: DEFAULT_LABEL.social_profile, url: presence.url, confidence: "high", origin: "input" });
+      seed(state, "phone", presence.e164);
+      state.places.push({ kind: "phone", name: "Phone", label: DEFAULT_LABEL.phone, phone: presence.e164, confidence: "high", origin: "input" });
+    } else if (presence.type === "handle" && presence.url) {
+      seed(state, "url", presence.url);
+    } else if (presence.type === "handle") {
+      seed(state, "handle", presence.handle);
     }
+    // The first search round gets the typed value itself, so it isn't searched again as a clue.
+    state.frontier.take(["handle", "phone"], 2);
+
+    await readLinks(state, deps.fetchPage, limits, deadline, log);
+    await set("website", "done");
 
     const existingKeys = new Set(
       existing.map((p) => placeKey({ kind: p.kind, url: p.url ?? undefined, phone: p.phone ?? undefined })),
@@ -106,48 +118,82 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
     if (deps.searcher) {
       await set(searchLines[0]!, "running");
       let searches = 0;
-      const result = await deps.searcher.search(
-        {
-          name: business.name,
-          presence: presenceText(presence),
-          website,
-          known: [
-            ...existing.map((p) => ({ kind: p.kind, name: p.name, url: p.url ?? undefined, phone: p.phone ?? undefined })),
-            ...dedupe(found).filter((c) => !existingKeys.has(placeKey(c))),
-          ],
-          hint: lookup.hint ?? undefined,
-        },
-        {
-          onSearch: async () => {
-            searches++;
-            const done = Math.min(Math.floor(searches / SEARCHES_PER_LINE), searchLines.length - 1);
-            for (let i = 0; i < done; i++) await set(searchLines[i]!, "done");
-            await set(searchLines[done]!, "running");
-          },
-        },
-      );
-      usage = result.usage;
-
-      // Pass 2: their own pages that search found (a website, a link-in-bio page) are read for more links.
-      const toRead = new Set(result.pages);
-      for (const c of result.places) {
-        if (c.url && (isLinkInBio(c.url) || (c.kind === "website" && !website))) toRead.add(c.url);
-      }
-      const more = await readOwnPages(deps.fetchPage, [...toRead].slice(0, MAX_FOUND_PAGES), read, business.name, log);
-      found.push(...more.places);
-      if (more.home && !website) {
-        found.push({ kind: "website", name: "Your website", label: more.home.label, url: more.home.url, confidence: "high", origin: "search" });
-      }
-
+      let lastCost = 0;
       const handle = presence.type === "handle" ? presence.handle.toLowerCase() : null;
-      const listed = result.places.filter((c) => !(c.url && isLinkInBio(c.url)));
-      found.push(...(await verify(deps.fetchPage, listed, business.name, handle)));
+      for (let round = 0; round < limits.maxSearchRounds; round++) {
+        let follow: string[] | undefined;
+        if (round > 0) {
+          // Follow-up rounds search for the clues that can't be read: handles, phones, emails, other names.
+          if (!state.frontier.pending(["handle", "phone", "email", "name", "address"])) break;
+          const spent = usage ? costMicros(usage) : 0;
+          if (spent + lastCost * FOLLOW_UP_SHARE > limits.costCapMicros) {
+            state.stoppedBy ??= "cost";
+            break;
+          }
+          follow = searchClues(state, business.name).lines;
+        }
+        if (deadline - Date.now() < 15_000) {
+          state.stoppedBy ??= "time";
+          break;
+        }
+        const result = await deps.searcher.search(
+          {
+            name: business.name,
+            presence: presenceText(presence),
+            website: state.places.find((p) => p.kind === "website")?.url,
+            known: [
+              ...existing.map((p) => ({ kind: p.kind, name: p.name, url: p.url ?? undefined, phone: p.phone ?? undefined })),
+              ...dedupe(state.places).filter((c) => !existingKeys.has(placeKey(c))),
+            ],
+            hint: lookup.hint ?? undefined,
+            follow,
+            maxSearches: round === 0 ? undefined : FOLLOW_UP_SEARCHES,
+            deadline,
+          },
+          round === 0
+            ? {
+                onSearch: async () => {
+                  searches++;
+                  const done = Math.min(Math.floor(searches / SEARCHES_PER_LINE), searchLines.length - 1);
+                  for (let i = 0; i < done; i++) await set(searchLines[i]!, "done");
+                  await set(searchLines[done]!, "running");
+                },
+              }
+            : {},
+        );
+        usage = addUsage(usage, result.usage);
+        lastCost = costMicros(result.usage);
+
+        // What search found: their pages and new clues go on the queue; places are checked, and the pages
+        // that load and match the business give more clues.
+        const from: Clue = { type: "name", value: `search ${round + 1}`, from: null, owned: false, depth: 0 };
+        const step = { clue: clueKey(from), from: null, did: "search" as const, found: [] as string[] };
+        state.steps.push(step);
+        for (const page of result.pages) state.frontier.add("url", page, from, false);
+        for (const c of result.clues) state.frontier.add(c.type, c.value, from, false);
+        const listed: Candidate[] = [];
+        for (const c of result.places) {
+          if (c.url && isLinkInBio(c.url)) state.frontier.add("url", c.url, from, false);
+          else listed.push(c);
+        }
+        const checked = await verify(deps.fetchPage, listed, business.name, handle, (_c, page) => {
+          const clue = state.frontier.visit("url", page.url, from, false);
+          if (!clue) return;
+          const s = { clue: clueKey(clue), from: clue.from, did: "read" as const };
+          state.steps.push(s);
+          absorbPage(state, clue, s, page, false);
+        });
+        state.places.push(...checked);
+        step.found.push(...checked.map((c) => c.name));
+        await readLinks(state, deps.fetchPage, limits, deadline, log);
+      }
+      if (!state.stoppedBy && state.frontier.pending(["handle", "phone", "email", "name", "address"])) state.stoppedBy = "search_rounds";
     } else {
       error = "search_not_configured";
     }
     for (const key of searchLines) await set(key, "done");
 
-    const fresh = dedupe(found).filter((c) => !existingKeys.has(placeKey(c)));
+    const fresh = dedupe(state.places).filter((c) => !existingKeys.has(placeKey(c)));
     await store.addPlaces(business.id, lookupId, fresh);
     const total = existing.length + fresh.length;
 
@@ -157,11 +203,12 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
       checks,
       usage,
       costMicros: cost,
+      crawl: graph(),
       error,
       finishedAt: new Date(),
     });
     log?.info(
-      { lookupId, attempt: lookup.attempt, found: fresh.length, total, usage, cost_usd: cost / 1e6 },
+      { lookupId, attempt: lookup.attempt, found: fresh.length, total, usage, cost_usd: cost / 1e6, pages: state.pagesRead, stopped_by: state.stoppedBy },
       "lookup finished",
     );
   } catch (err) {
@@ -170,6 +217,7 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
       status: "failed",
       usage,
       costMicros: usage ? costMicros(usage) : undefined,
+      crawl: graph(),
       error: err instanceof Error ? err.message.slice(0, 500) : "unknown",
       finishedAt: new Date(),
     });
@@ -200,6 +248,8 @@ export async function verify(
   businessName: string,
   /** The @handle the owner typed: a profile with it is theirs. */
   handle: string | null = null,
+  /** Called with each page that loads and names the business, to take more clues from it. */
+  onPage?: (c: Candidate, page: FetchedPage) => void,
 ): Promise<Candidate[]> {
   const checked = await Promise.all(
     places.map(async (c): Promise<Candidate | null> => {
@@ -224,6 +274,7 @@ export async function verify(
         if (page.status === 404 || page.status === 410 || page.status >= 500) return null;
         if (page.status >= 400) return { ...c, confidence: lowerConfidence(c.confidence, "medium") };
         if (!mentionsBusiness(page.html, businessName, page.url)) return { ...c, url: page.url, confidence: "low" };
+        onPage?.(c, page);
         return { ...c, url: page.url };
       } catch {
         return null;
@@ -231,58 +282,6 @@ export async function verify(
     }),
   );
   return checked.filter((c): c is Candidate => c !== null);
-}
-
-/** Most pages read in pass 2, and most order/contact pages read under each website. */
-const MAX_FOUND_PAGES = 3;
-const MAX_SUB_PAGES = 4;
-
-interface OwnPages {
-  /** The first website page that loaded, with what it says about selling. */
-  home: { url: string; label: string } | null;
-  places: Candidate[];
-}
-
-/**
- * Reads pages the business owns, without AI: each start page, then the order, booking and contact pages
- * it links to on the same site, and any link-in-bio page it links to.
- * `name` is set for pages search found: a page counts only when it names the business.
- */
-async function readOwnPages(
-  fetchPage: PageFetcher,
-  start: string[],
-  read: Set<string>,
-  name: string | null,
-  log?: LookupDeps["log"],
-): Promise<OwnPages> {
-  const out: OwnPages = { home: null, places: [] };
-  const load = async (url: string) => {
-    const key = url.replace(/\/$/, "").toLowerCase();
-    if (read.has(key) || isClosedHost(url)) return null;
-    read.add(key);
-    try {
-      const page = await fetchPage(url);
-      return page.status < 400 ? page : null;
-    } catch (err) {
-      log?.warn({ err, url }, "lookup: page did not load");
-      return null;
-    }
-  };
-  const first = await Promise.all(start.map(load));
-  const next: string[] = [];
-  first.forEach((page, i) => {
-    if (!page) return;
-    if (name && !mentionsBusiness(page.html, name, page.url)) return;
-    if (!out.home && !isLinkInBio(page.url)) out.home = { url: page.url, label: siteLabel(page.html) };
-    const site = extractFromSite(page.html, page.url);
-    out.places.push(...site.places);
-    next.push(...site.pages.slice(0, MAX_SUB_PAGES), ...site.bios);
-  });
-  const second = await Promise.all([...new Set(next)].map(load));
-  for (const page of second) {
-    if (page) out.places.push(...extractFromSite(page.html, page.url).places);
-  }
-  return out;
 }
 
 /** Runs lookups in this process, for tests and local runs without Redis. */

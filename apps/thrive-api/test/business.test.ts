@@ -80,7 +80,14 @@ describe("POST /v1/business", () => {
       website: "https://thrivekitchen.com/",
     });
     const lookup = [...t.biz.lookups.values()][0]!;
-    expect(lookup.costMicros).toBe(20_000 * 4 + 2_000 * 20 + 4 * 10_000);
+    // Two rounds: the first finds every presence, the second follows the phone numbers found on their site.
+    expect(t.search.inputs[1]!.follow).toEqual([
+      "phone +19735550142 (find listings and WhatsApp with this number)",
+    ]);
+    expect(lookup.costMicros).toBe(20_000 * 4 + 2_000 * 20 + 4 * 10_000 + (20_000 * 4 + 2_000 * 20 + 2 * 10_000));
+    expect(lookup.crawl).toMatchObject({ stopped_by: null, steps: expect.arrayContaining([
+      { clue: "url:https://thrivekitchen.com/", from: null, did: "read", found: expect.arrayContaining(["Your website", "DoorDash"]) },
+    ]) });
   });
 
   it("reads the website's order and contact pages and its link-in-bio page", async () => {
@@ -124,8 +131,9 @@ describe("POST /v1/business", () => {
       [p.kind, p.name, p.detail, p.label, p.confidence, p.checked].join(" | "),
     )).toEqual([
       "social_profile | Instagram | instagram.com/anacakes | Messages | high | true",
-      "whatsapp | WhatsApp | +55 11 98765 4321 | Messages | high | true",
       "social_profile | Facebook | facebook.com/anacakesbr | Messages | medium | true",
+      // On a link-in-bio page search found: it matches them (it links their Instagram), but isn't known to be theirs.
+      "whatsapp | WhatsApp | +55 11 98765 4321 | Messages | medium | true",
     ]);
     expect(t.search.inputs[0]).toMatchObject({
       presence: "Instagram profile https://www.instagram.com/anacakes (@anacakes)",
