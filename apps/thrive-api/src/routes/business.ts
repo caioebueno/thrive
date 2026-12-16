@@ -1,5 +1,5 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
-import { DEFAULT_LABEL, platformFor, siteLabel, type Candidate } from "../lib/channels.js";
+import { DEFAULT_LABEL, platformFor, siteLabel, type Candidate, socialCandidate } from "../lib/channels.js";
 import type { BusinessRecord, PlaceRecord } from "../lib/businessStore.js";
 import { ApiError } from "../lib/errors.js";
 import { requireStep, type Step } from "../lib/onboarding.js";
@@ -177,6 +177,10 @@ function shortUrl(url: string): string {
 
 /** "Add a place": a phone number, or a link that loads. */
 async function placeFromInput(value: string, fetchPage: (url: string) => Promise<{ url: string; status: number; html: string }>): Promise<Candidate | null> {
+  // A profile link or @handle the owner typed is theirs. Instagram and the others can't be read, so it isn't fetched.
+  const handle = /^@([\w.]{2,30})$/.exec(value.trim());
+  const social = socialCandidate(handle ? `https://www.instagram.com/${handle[1]}` : value.trim(), "input", "high");
+  if (social) return social;
   const wa = /^(?:https?:\/\/)?(?:wa\.me|api\.whatsapp\.com)\//i.test(value);
   const url = wa ? null : parseUrl(value);
   if (!url) {

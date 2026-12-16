@@ -69,6 +69,7 @@ describe("POST /v1/business", () => {
       "DoorDash | doordash.com/store/thrive-kitchen-123 | Delivery | true | high",
       "Phone | (973) 555-0142 | Calls | true | high",
       "WhatsApp | (973) 555-0142 | Messages | true | high",
+      "Instagram | instagram.com/thrivekitchen | Messages | true | high",
       "Uber Eats | ubereats.com/store/thrive-kitchen/abc | Delivery | true | high",
       // Page loads but names another business: shown as "Not sure", unticked.
       "Grubhub | grubhub.com/restaurant/thrive-cafe/9 | Delivery | false | low",
@@ -77,10 +78,73 @@ describe("POST /v1/business", () => {
     expect(t.search.inputs[0]).toMatchObject({
       name: "Thrive Kitchen",
       website: "https://thrivekitchen.com/",
-      socials: ["https://instagram.com/thrivekitchen"],
     });
     const lookup = [...t.biz.lookups.values()][0]!;
     expect(lookup.costMicros).toBe(20_000 * 4 + 2_000 * 20 + 4 * 10_000);
+  });
+
+  it("reads the website's order and contact pages and its link-in-bio page", async () => {
+    t.web.pages["https://thrivekitchen.com/"] = {
+      html: `<h1>Thrive Kitchen</h1><a href="/order-online">Order</a><a href="/about">About</a>
+        <a href="https://linktr.ee/thrivekitchen">All our links</a>`,
+    };
+    t.web.pages["https://thrivekitchen.com/order-online"] = { html: `<a href="https://order.toasttab.com/online/thrive-kitchen">Pickup</a>` };
+    t.web.pages["https://linktr.ee/thrivekitchen"] = {
+      html: `<a href="https://www.etsy.com/shop/thrivekitchen">Etsy</a><a href="https://www.instagram.com/thrivekitchen">IG</a>`,
+    };
+    const { poll } = await lookUp();
+    const body = await poll();
+    expect(body.places.map((p: { name: string; confidence: string }) => `${p.name}:${p.confidence}`)).toEqual([
+      "Your website:high",
+      "Toast:high",
+      "Etsy:high",
+      "Instagram:high",
+    ]);
+    expect(t.web.requested).not.toContain("https://thrivekitchen.com/about");
+  });
+
+  it("saves a typed Instagram link as a place without loading it, and reads the pages search found", async () => {
+    t.web.pages["https://linktr.ee/anacakes"] = {
+      html: `<title>Ana Cakes | Linktree</title><a href="https://wa.me/5511987654321">Order on WhatsApp</a>
+        <a href="https://www.instagram.com/anacakes">Instagram</a>`,
+    };
+    // A page search found that names someone else: its links aren't taken.
+    t.web.pages["https://anacakes-bakery.com/"] = { html: `<h1>Other Bakery</h1><a href="https://www.doordash.com/store/other-1">DoorDash</a>` };
+    t.search.pages = ["https://linktr.ee/anacakes", "https://anacakes-bakery.com/"];
+    t.search.places = [
+      { kind: "social_profile", name: "Instagram", label: "Messages", url: "https://instagram.com/anacakes/", confidence: "medium", origin: "search" },
+      { kind: "social_profile", name: "Facebook", label: "Messages", url: "https://www.facebook.com/anacakesbr", confidence: "medium", origin: "search" },
+      { kind: "other", name: "Linktree", label: "Links", url: "https://linktr.ee/anacakes", confidence: "high", origin: "search" },
+    ];
+    const { poll } = await lookUp("Ana Cakes", "https://www.instagram.com/anacakes");
+    const body = await poll();
+    expect(body.status).toBe("done");
+    expect(body.checks.map((c: { key: string }) => c.key)).toEqual(["delivery", "marketplaces", "messaging"]);
+    expect(body.places.map((p: { kind: string; name: string; detail: string; label: string; confidence: string; checked: boolean }) =>
+      [p.kind, p.name, p.detail, p.label, p.confidence, p.checked].join(" | "),
+    )).toEqual([
+      "social_profile | Instagram | instagram.com/anacakes | Messages | high | true",
+      "whatsapp | WhatsApp | +55 11 98765 4321 | Messages | high | true",
+      "social_profile | Facebook | facebook.com/anacakesbr | Messages | medium | true",
+    ]);
+    expect(t.search.inputs[0]).toMatchObject({
+      presence: "Instagram profile https://www.instagram.com/anacakes (@anacakes)",
+      known: [expect.objectContaining({ kind: "social_profile", url: "https://www.instagram.com/anacakes" })],
+    });
+    expect(t.web.requested.some((u) => /instagram|facebook/.test(u))).toBe(false);
+  });
+
+  it("trusts the profile search finds for a typed @handle", async () => {
+    t.search.places = [
+      { kind: "social_profile", name: "Instagram", label: "Messages", url: "https://www.instagram.com/AnaCakes", confidence: "medium", origin: "search" },
+      { kind: "social_profile", name: "TikTok", label: "Messages", url: "https://www.tiktok.com/@ana.cakes.sp", confidence: "low", origin: "search" },
+    ];
+    const { poll } = await lookUp("Ana Cakes", "@anacakes");
+    const body = await poll();
+    expect(body.places.map((p: { name: string; confidence: string; checked: boolean }) => `${p.name}:${p.confidence}:${p.checked}`)).toEqual([
+      "Instagram:high:true",
+      "TikTok:low:false",
+    ]);
   });
 
   it("uses a phone number as a place and searches with it", async () => {
@@ -96,7 +160,7 @@ describe("POST /v1/business", () => {
   it("ends empty when nothing is found", async () => {
     const { poll } = await lookUp("Ghost Bakery", "@ghostbakery");
     expect(await poll()).toMatchObject({ status: "empty", attempt: 1, places: [] });
-    expect(t.search.inputs[0]!.presence).toBe("@ghostbakery (an Instagram or TikTok handle)");
+    expect(t.search.inputs[0]!.presence).toBe("@ghostbakery (a handle; find which network it is on)");
   });
 
   it("keeps what the website gave when the search fails", async () => {
@@ -115,7 +179,7 @@ describe("POST /v1/business", () => {
     const { poll } = await lookUp();
     const body = await poll();
     expect(body.status).toBe("done");
-    expect(body.places).toHaveLength(4);
+    expect(body.places).toHaveLength(5);
   });
 
   it("shows running, with progress and no places, while the lookup is going", async () => {
@@ -236,6 +300,25 @@ describe("POST /v1/business/places", () => {
     t.web.pages["https://www.doordash.com/store/ana-cakes-1"] = { status: 403 };
     const res = await req("POST", "/v1/business/places", { value: "https://www.doordash.com/store/ana-cakes-1" });
     expect(res.json().place).toMatchObject({ kind: "delivery_app", name: "DoorDash", label: "Delivery" });
+  });
+
+  it("adds a social profile link or an @handle without loading it", async () => {
+    expect((await req("POST", "/v1/business/places", { value: "instagram.com/ana.cakes" })).json().place).toMatchObject({
+      kind: "social_profile",
+      name: "Instagram",
+      label: "Messages",
+      url: "https://www.instagram.com/ana.cakes",
+    });
+    expect((await req("POST", "/v1/business/places", { value: "@anacakes_sp" })).json().place).toMatchObject({
+      kind: "social_profile",
+      name: "Instagram",
+      detail: "instagram.com/anacakes_sp",
+    });
+    expect((await req("POST", "/v1/business/places", { value: "https://www.facebook.com/anacakesbr/" })).json().place).toMatchObject({
+      name: "Facebook",
+      url: "https://www.facebook.com/anacakesbr",
+    });
+    expect(t.web.requested.some((u) => /instagram|facebook/.test(u))).toBe(false);
   });
 
   it("adds phone and WhatsApp numbers", async () => {

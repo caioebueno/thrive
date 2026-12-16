@@ -9,6 +9,8 @@ export const KINDS = [
   "marketplace",
   "booking",
   "social_shop",
+  /** Instagram, Facebook or TikTok profile where customers message to buy. Ads: click-to-message. */
+  "social_profile",
   "whatsapp",
   "sms",
   "phone",
@@ -39,6 +41,7 @@ export const DEFAULT_LABEL: Record<Kind, string> = {
   marketplace: "Marketplace",
   booking: "Bookings",
   social_shop: "Shop",
+  social_profile: "Messages",
   whatsapp: "Messages",
   sms: "Texts",
   phone: "Calls",
@@ -94,8 +97,26 @@ const PLATFORMS: [RegExp, Kind, string][] = [
   [/^shop\.tiktok\.com$/, "social_shop", "TikTok Shop"],
 ];
 
-/** Social profiles aren't sales channels on their own; they go to the search step as leads. */
-const SOCIAL = /(^|\.)(instagram|facebook|tiktok|x|twitter|linkedin|youtube|pinterest)\.com$/;
+/**
+ * Social networks where people buy by sending a message. X, LinkedIn, YouTube and Pinterest aren't,
+ * so they're left out.
+ */
+const SOCIAL: { re: RegExp; name: string; skip: RegExp }[] = [
+  {
+    re: /^(?:[a-z]{2}\.|m\.)?instagram\.com$|^instagr\.am$/,
+    name: "Instagram",
+    skip: /^(p|reel|reels|tv|stories|explore|accounts|direct|about|legal|developer|web)$/i,
+  },
+  {
+    re: /^(?:[a-z]{2}-[a-z]{2}\.|m\.|web\.|business\.)?facebook\.com$|^fb\.com$|^fb\.me$/,
+    name: "Facebook",
+    skip: /^(p|sharer|sharer\.php|share|share\.php|dialog|plugins|tr|login|login\.php|policies|privacy|help|events|groups|watch|marketplace|hashtag|photo|photo\.php|story\.php|permalink\.php|pg)$/i,
+  },
+  { re: /^(?:m\.|vm\.)?tiktok\.com$/, name: "TikTok", skip: /^(tag|music|discover|video|embed|legal|about|search|t)$/i },
+];
+
+/** Link-in-bio pages: a list of the business's links, crawled like the website. */
+const LINK_IN_BIO = /(^|\.)(linktr\.ee|beacons\.ai|lnk\.bio|linkin\.bio|bio\.link|taplink\.cc|campsite\.bio|solo\.to|linkpop\.com|hoo\.be|withkoji\.com|msha\.ke|later\.com|tap\.bio|allmylinks\.com|carrd\.co)$/;
 
 export function platformFor(url: string): { kind: Kind; name: string } | null {
   try {
@@ -107,12 +128,58 @@ export function platformFor(url: string): { kind: Kind; name: string } | null {
   return null;
 }
 
-export function isSocialProfile(url: string): boolean {
+/** An Instagram, Facebook or TikTok profile: the network, the handle and a clean link. Posts and share links aren't profiles. */
+export function socialProfile(url: string): { name: string; handle: string; url: string } | null {
   try {
-    return SOCIAL.test(bareHost(new URL(url).hostname));
+    const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    const host = bareHost(u.hostname);
+    const net = SOCIAL.find((n) => n.re.test(host));
+    if (!net) return null;
+    const parts = u.pathname.split("/").filter(Boolean);
+    let first = decodeURIComponent(parts[0] ?? "");
+    // facebook.com/profile.php?id=123 and facebook.com/pages/Name/123
+    if (net.name === "Facebook" && /^profile\.php$/i.test(first)) {
+      const id = u.searchParams.get("id");
+      return id && /^\d+$/.test(id) ? { name: net.name, handle: id, url: `https://www.facebook.com/profile.php?id=${id}` } : null;
+    }
+    if (net.name === "Facebook" && /^pages$/i.test(first) && parts[2]) first = parts[2];
+    // facebook.com/p/Name-1000123/ is the newer page link
+    else if (net.name === "Facebook" && first === "p" && parts[1]) first = decodeURIComponent(parts[1]);
+    if (net.name === "TikTok" && !first.startsWith("@")) return null;
+    const handle = first.replace(/^@/, "");
+    if (!handle || net.skip.test(handle) || !/^[\w.\-]{1,50}$/.test(handle)) return null;
+    const base = net.name === "Instagram" ? "https://www.instagram.com/" : net.name === "Facebook" ? "https://www.facebook.com/" : "https://www.tiktok.com/@";
+    return { name: net.name, handle: handle.toLowerCase(), url: `${base}${handle}` };
+  } catch {
+    return null;
+  }
+}
+
+export function isSocialProfile(url: string): boolean {
+  return socialProfile(url) !== null;
+}
+
+/** True for hosts that turn away logged-out visitors, so their pages can't be read to check them. */
+export function isClosedHost(url: string): boolean {
+  try {
+    const host = bareHost(new URL(url).hostname);
+    return SOCIAL.some((n) => n.re.test(host)) || /(^|\.)(google\.[a-z.]+|goo\.gl|g\.page)$/.test(host);
   } catch {
     return false;
   }
+}
+
+export function isLinkInBio(url: string): boolean {
+  try {
+    return LINK_IN_BIO.test(bareHost(new URL(url).hostname));
+  } catch {
+    return false;
+  }
+}
+
+export function socialCandidate(url: string, origin: Candidate["origin"], confidence: Confidence): Candidate | null {
+  const p = socialProfile(url);
+  return p ? { kind: "social_profile", name: p.name, label: DEFAULT_LABEL.social_profile, url: p.url, confidence, origin } : null;
 }
 
 /** Reads what a website page says about selling, to label the site itself. */
@@ -128,19 +195,41 @@ export function siteLabel(html: string): string {
 
 export interface SiteFindings {
   places: Candidate[];
-  /** Social profiles linked from the site, passed to the search step. */
-  socials: string[];
+  /** Pages on the same site that likely show how to buy (order, book, contact), to read next. */
+  pages: string[];
+  /** Link-in-bio pages linked from here, to read next. */
+  bios: string[];
 }
 
-/** Finds sales links on the owner's website without AI: platform links, wa.me, tel: and sms:. */
+const MAX_PHONES_PER_PAGE = 3;
+
+/** Paths on the owner's own site worth reading for more sales links. */
+const SALES_PATH = /(order|menu|shop|store|buy|book|reserv|appointment|schedule|contact|catering|deliver|pickup|links?)(\b|[-_/.]|$)/i;
+
+/**
+ * Finds sales links on a page the business owns (its website or link-in-bio) without AI:
+ * platform links, social profiles, wa.me, tel: and sms:.
+ */
 export function extractFromSite(html: string, pageUrl: string): SiteFindings {
   const places: Candidate[] = [];
-  const socials = new Set<string>();
+  const pages = new Set<string>();
+  const bios = new Set<string>();
+  let ownHost = "";
+  try {
+    ownHost = bareHost(new URL(pageUrl).hostname);
+  } catch {
+    // pageUrl is always a URL; keep going without same-site pages
+  }
+  const ownIsBio = isLinkInBio(pageUrl);
+  // A page with many numbers lists other locations or staff: none of them is clearly this business's.
+  const phoneLinks = new Set([...html.matchAll(/href\s*=\s*["']tel:([^"']+)["']/gi)].map((m) => m[1]!.replace(/\D/g, "")));
+  const takePhones = phoneLinks.size <= MAX_PHONES_PER_PAGE;
   const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]!.trim()));
 
   for (const href of hrefs) {
     const lower = href.toLowerCase();
     if (lower.startsWith("tel:")) {
+      if (!takePhones) continue;
       const p = parsePhone(decodeURIComponent(href.slice(4)));
       if (p) places.push({ kind: "phone", name: "Phone", label: DEFAULT_LABEL.phone, phone: p.e164, confidence: "high", origin: "website" });
       continue;
@@ -164,6 +253,7 @@ export function extractFromSite(html: string, pageUrl: string): SiteFindings {
       if (p) places.push({ kind: "whatsapp", name: "WhatsApp", label: DEFAULT_LABEL.whatsapp, phone: p.e164, confidence: "high", origin: "website" });
       continue;
     }
+    if (/gift-?cards?|egift/i.test(abs.pathname)) continue;
     const platform = platformFor(abs.toString());
     if (platform) {
       places.push({
@@ -174,11 +264,23 @@ export function extractFromSite(html: string, pageUrl: string): SiteFindings {
         confidence: "high",
         origin: "website",
       });
-    } else if (isSocialProfile(abs.toString())) {
-      socials.add(abs.toString());
+      continue;
+    }
+    const social = socialCandidate(abs.toString(), "website", "high");
+    if (social) {
+      places.push(social);
+      continue;
+    }
+    if (isLinkInBio(abs.toString())) {
+      if (!ownIsBio) bios.add(abs.toString().replace(/#.*$/, ""));
+      continue;
+    }
+    if (host === ownHost && !ownIsBio && SALES_PATH.test(abs.pathname) && !/\.(jpe?g|png|gif|webp|svg|pdf|css|js|ico|xml|zip)$/i.test(abs.pathname)) {
+      abs.hash = "";
+      pages.add(abs.toString());
     }
   }
-  return { places, socials: [...socials].slice(0, 10) };
+  return { places, pages: [...pages].slice(0, 20), bios: [...bios].slice(0, 3) };
 }
 
 function decodeEntities(s: string): string {
@@ -191,8 +293,10 @@ export function placeKey(c: Pick<Candidate, "kind" | "url" | "phone">): string {
   if (!c.url) return `${c.kind}:?`;
   try {
     const u = new URL(c.url);
+    const social = socialProfile(c.url);
+    if (social) return `${social.name}:${social.handle}`.toLowerCase();
     const host = bareHost(u.hostname);
-    return platformFor(c.url) || isSocialProfile(c.url) ? `${host}/${u.pathname.split("/")[1] ?? ""}`.toLowerCase() : host;
+    return platformFor(c.url) || isLinkInBio(c.url) ? `${host}/${u.pathname.split("/")[1] ?? ""}`.toLowerCase() : host;
   } catch {
     return c.url.toLowerCase();
   }

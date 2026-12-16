@@ -4,8 +4,10 @@ import { DEFAULT_LABEL, KINDS, type Candidate, type Confidence, type Kind } from
 // Asks Claude, with web search, where customers can buy from a business.
 
 export const SEARCH_MODEL = "claude-opus-5-5";
-/** Most web searches one lookup may run. Each costs $0.01. */
-export const MAX_SEARCHES = 8;
+/** Most web searches one lookup may run. Each costs $0.01, plus the result pages it reads. */
+export const MAX_SEARCHES = 10;
+/** The whole search, all rounds together, stops after this long. */
+export const SEARCH_TIME_LIMIT_MS = 90_000;
 /** Most request rounds per lookup (a long search turn can pause and continue). */
 const MAX_ROUNDS = 4;
 
@@ -14,10 +16,8 @@ export interface SearchInput {
   /** What the owner typed, tidied: a URL, phone, @handle or free text. */
   presence: string;
   website?: string;
-  /** Places already found on the website or in an earlier attempt. */
+  /** Places already found on their own pages or in an earlier attempt. */
   known: Pick<Candidate, "kind" | "name" | "url" | "phone">[];
-  /** Social profiles linked from their website. */
-  socials: string[];
   /** "What did we miss?" text. */
   hint?: string;
 }
@@ -36,6 +36,8 @@ export interface SearchUsage {
 
 export interface SearchResult {
   places: Candidate[];
+  /** Other pages of theirs found online (website, link-in-bio), read next for the links they show. */
+  pages: string[];
   usage: SearchUsage;
 }
 
@@ -61,17 +63,24 @@ export function costMicros(u: Omit<SearchUsage, "model" | "rounds" | "refused" |
   );
 }
 
-const SYSTEM = `You find where customers can buy from a small business, so that its ads can send people there.
+const SYSTEM = `You find every way customers can buy from a small business, so that its ads can send people there.
 
-A sales channel is any place where a customer of this business can buy, order, book, reserve, request a quote, send a message to buy, or call. Include every kind: the business's own website or online store, online ordering pages, delivery apps, marketplaces, booking and appointment sites, social shops, WhatsApp, SMS and phone numbers that customers use to order or book, catering platforms, and anything else that is a real way to buy. Leave out pages that only show information with no way to buy or get in touch (a review page, a news article, a directory listing without ordering).
+A sales channel is any place where a customer of this business can buy, order, book, reserve, request a quote, send a message to buy, or call. Include every kind: the business's own website or online store, online ordering pages, delivery apps, marketplaces, booking and appointment sites, social shops, Instagram, Facebook and TikTok profiles where customers send a message to order or book (kind "social_profile"), WhatsApp, SMS and phone numbers that customers use to order or book, catering platforms, and anything else that is a real way to buy. Many small businesses sell only through Instagram or Facebook messages: those profiles count. Leave out X, LinkedIn, YouTube and Pinterest, and pages that only show information with no way to buy or get in touch (a review page, a news article, a directory listing without ordering).
+
+How to search:
+1. First find every online presence of this business: website, Google Business Profile, Instagram, Facebook, TikTok, link-in-bio pages (Linktree, Beacons and similar), Yelp and directories, marketplaces, delivery and booking apps, WhatsApp Business.
+2. Then look at what each presence shows for buying: the links in a bio, "Order" or "Book" buttons, the phone or WhatsApp number on a Google or Yelp listing.
+3. Report each place once.
 
 Rules:
 - Only report places that belong to this exact business. Similar names in other cities are different businesses; when you can't tell, report it with confidence "low".
-- Use web search to look. Never invent or guess a URL or phone number: report only links and numbers you saw in search results.
-- confidence: "high" when the page clearly is this business (same name plus a matching website, phone or address); "medium" when the name matches and nothing contradicts it; "low" when unsure.
-- name is what the owner would recognise, e.g. "DoorDash", "Your website", "Etsy", "WhatsApp". label is 1 to 3 words for how people buy there, e.g. "Delivery", "Online orders", "Bookings", "Quotes", "Calls".
+- Use web search to look. Never invent or guess a URL, handle or phone number: report only links and numbers you saw in search results.
+- When the owner gave an @handle, find which network it is on (Instagram, TikTok or Facebook) and report that profile.
+- confidence: "high" when the page clearly is this business (same name plus a matching website, phone, address or handle); "medium" when the name matches and nothing contradicts it; "low" when unsure.
+- name is what the owner would recognise, e.g. "DoorDash", "Your website", "Etsy", "Instagram", "WhatsApp". label is 1 to 3 words for how people buy there, e.g. "Delivery", "Online orders", "Bookings", "Messages", "Quotes", "Calls".
+- In pages, list their own pages you found that list links to where they sell, such as their website or a link-in-bio page, so they can be read. Don't put sales channels there.
 - Don't repeat places listed as already found.
-- When you're done searching, call report_places exactly once with everything you found. Call it with an empty list if you found nothing new.`;
+- When you're done searching, call report_places exactly once with everything you found. Call it with empty lists if you found nothing new.`;
 
 const REPORT_TOOL: Anthropic.Beta.BetaTool = {
   name: "report_places",
@@ -80,8 +89,13 @@ const REPORT_TOOL: Anthropic.Beta.BetaTool = {
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["places"],
+    required: ["places", "pages"],
     properties: {
+      pages: {
+        type: "array",
+        description: "Their own website or link-in-bio pages, which list links to where they sell.",
+        items: { type: "string" },
+      },
       places: {
         type: "array",
         items: {
@@ -116,14 +130,13 @@ interface ReportedPlace {
 export function describe(input: SearchInput): string {
   const lines = [`Business name: ${input.name}`, `How people find them online (from the owner): ${input.presence}`];
   if (input.website) lines.push(`Their website: ${input.website}`);
-  if (input.socials.length) lines.push(`Social profiles linked from their website:\n${input.socials.map((s) => `- ${s}`).join("\n")}`);
   if (input.known.length) {
     lines.push(
       `Already found (don't repeat these):\n${input.known.map((k) => `- ${k.name} (${k.kind}): ${k.url ?? k.phone ?? ""}`).join("\n")}`,
     );
   }
   if (input.hint) lines.push(`The owner says we missed these: "${input.hint}"`);
-  lines.push("Find every other place where their customers can buy from them, then call report_places.");
+  lines.push("Find every online presence of theirs and every other place where their customers can buy from them, then call report_places.");
   return lines.join("\n\n");
 }
 
@@ -142,8 +155,11 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
         fallback_used: false,
       };
       const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: describe(input) }];
+      const deadline = Date.now() + (opts.timeoutMs ?? SEARCH_TIME_LIMIT_MS);
 
       for (let round = 0; round < MAX_ROUNDS; round++) {
+        const left = deadline - Date.now();
+        if (left < 5_000) break;
         const stream = client.beta.messages.stream(
           {
             model: SEARCH_MODEL,
@@ -157,7 +173,7 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
             tool_choice: { type: "auto" },
             messages,
           },
-          { timeout: opts.timeoutMs ?? 120_000, maxRetries: 1 },
+          { timeout: left, maxRetries: round === 0 ? 1 : 0 },
         );
         stream.on("streamEvent", (event) => {
           if (event.type === "content_block_start" && event.content_block.type === "server_tool_use") {
@@ -176,12 +192,12 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
 
         if (res.stop_reason === "refusal") {
           usage.refused = true;
-          return { places: [], usage };
+          return { places: [], pages: [], usage };
         }
         const report = res.content.find(
           (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use" && b.name === "report_places",
         );
-        if (report) return { places: toCandidates(report.input), usage };
+        if (report) return { places: toCandidates(report.input), pages: toPages(report.input), usage };
         if (res.stop_reason === "pause_turn") {
           messages.push({ role: "assistant", content: res.content });
           continue;
@@ -190,9 +206,26 @@ export function claudeSearcher(client: Anthropic, opts: { timeoutMs?: number } =
         messages.push({ role: "assistant", content: res.content });
         messages.push({ role: "user", content: "Call report_places now with what you found." });
       }
-      return { places: [], usage };
+      return { places: [], pages: [], usage };
     },
   };
+}
+
+/** The pages list from the tool input: http(s) links only, at most 5. */
+export function toPages(input: unknown): string[] {
+  const list = (input as { pages?: unknown })?.pages;
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    try {
+      const u = new URL(raw.trim());
+      if (/^https?:$/.test(u.protocol)) out.push(u.toString());
+    } catch {
+      // not a link
+    }
+  }
+  return [...new Set(out)].slice(0, 5);
 }
 
 /** Checks the tool input, since it is model output. Drops anything malformed. */

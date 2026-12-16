@@ -263,6 +263,8 @@ export const usage = (over: Partial<SearchUsage> = {}): SearchUsage => ({
 export function fakeSearcher() {
   const state = {
     places: [] as Candidate[],
+    /** Their own pages search "found", read in pass 2. */
+    pages: [] as string[],
     error: null as Error | null,
     searches: 4,
     inputs: [] as SearchInput[],
@@ -280,7 +282,11 @@ export function fakeSearcher() {
       }
       if (state.hold) await state.hold;
       if (state.error) throw state.error;
-      return { places: state.places.map((p) => ({ ...p })), usage: usage({ web_search_requests: state.searches }) };
+      return {
+        places: state.places.map((p) => ({ ...p })),
+        pages: [...state.pages],
+        usage: usage({ web_search_requests: state.searches }),
+      };
     },
   };
   return { searcher, state };
