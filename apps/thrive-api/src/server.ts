@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import { pathToFileURL } from "node:url";
+import type { AppDeps } from "./deps.js";
 import { errorHandler } from "./lib/errors.js";
 import { authRoutes } from "./routes/auth.js";
 import { meRoutes } from "./routes/me.js";
@@ -12,32 +13,53 @@ import { setupRoutes } from "./routes/setup.js";
 
 export interface BuildOptions extends FastifyServerOptions {
   sessionSecret: string;
+  deps: AppDeps;
 }
 
 export async function buildServer(opts: BuildOptions): Promise<FastifyInstance> {
-  const { sessionSecret, ...fastifyOpts } = opts;
-  const app = Fastify(fastifyOpts);
+  const { sessionSecret, deps, ...fastifyOpts } = opts;
+  // trustProxy: requests arrive through Railway's proxy (and Vercel's rewrite), so req.ip comes from X-Forwarded-For.
+  const app = Fastify({ trustProxy: true, ...fastifyOpts });
 
+  app.decorate("deps", deps);
   app.setErrorHandler(errorHandler);
   await app.register(cookie, { secret: sessionSecret });
   await app.register(rateLimit, { global: false });
 
   app.get("/health", async () => ({ ok: true }));
 
-  await app.register(authRoutes);
-  await app.register(meRoutes);
-  await app.register(facebookRoutes);
-  await app.register(businessRoutes);
-  await app.register(budgetRoutes);
-  await app.register(setupRoutes);
+  await app.register(
+    async (v1) => {
+      await v1.register(authRoutes);
+      await v1.register(meRoutes);
+      await v1.register(facebookRoutes);
+      await v1.register(businessRoutes);
+      await v1.register(budgetRoutes);
+      await v1.register(setupRoutes);
+    },
+    { prefix: "/v1" },
+  );
 
   return app;
 }
 
 async function main(): Promise<void> {
   const { env } = await import("./env.js");
+  const { PrismaClient } = await import("@prisma/client");
+  const { prismaStore } = await import("./lib/store.js");
+  const { resendMailer } = await import("./lib/email.js");
   const e = env();
-  const app = await buildServer({ sessionSecret: e.SESSION_SECRET, logger: true });
+  const db = new PrismaClient();
+  const app = await buildServer({
+    sessionSecret: e.SESSION_SECRET,
+    logger: true,
+    deps: {
+      store: prismaStore(db),
+      mailer: e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null,
+      webUrl: e.WEB_URL.replace(/\/$/, ""),
+    },
+  });
+  app.addHook("onClose", async () => db.$disconnect());
   await app.listen({ port: e.PORT, host: "0.0.0.0" });
 }
 

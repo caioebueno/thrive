@@ -18,7 +18,7 @@ export function stepIndex(step: Step): number {
 /** Throws 409 step_mismatch unless the user is on one of the allowed steps. */
 export function requireStep(current: Step, ...allowed: Step[]): void {
   if (!allowed.includes(current)) {
-    throw new ApiError(409, "step_mismatch", `This action is not available on step "${current}"`, undefined, {
+    throw new ApiError(409, "wrong_step", `This action is not available on step "${current}"`, undefined, {
       step: current,
     });
   }
@@ -35,3 +35,18 @@ export function back(current: Step): Step {
   if (current === "setting_up" || current === "ready") return current;
   return STEPS[Math.max(0, stepIndex(current) - 1)] ?? current;
 }
+
+/** Back is offered on steps 2 and 3 (Your business, Budget). */
+export function canGoBack(step: Step): boolean {
+  return step === "business" || step === "budget";
+}
+
+/** thrive-web route that each onboarding step opens. */
+export const STEP_PATH: Record<Step, string> = {
+  connect_facebook: "/setup/connect",
+  pick_assets: "/setup/pick",
+  business: "/setup/business",
+  budget: "/setup/budget",
+  setting_up: "/setup/setting-up",
+  ready: "/",
+};
