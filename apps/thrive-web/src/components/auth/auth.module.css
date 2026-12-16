@@ -26,6 +26,11 @@
   flex-direction: column;
 }
 
+/* A box of the same height on every screen, content at its top: titles stay put between steps. */
+.form[data-steady] {
+  min-height: min(100%, 640px);
+}
+
 .footer {
   grid-area: 3 / 1;
   padding: var(--space-2) var(--space-8) 40px;

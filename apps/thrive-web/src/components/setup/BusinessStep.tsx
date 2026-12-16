@@ -117,7 +117,7 @@ export function BusinessStep() {
   if (!lookup && !justStarted && !pollError) return <StepLoading />;
 
   if (!lookup || lookup.status === "running") {
-    return <SearchView lookup={lookup} error={pollError} />;
+    return <SearchView error={pollError} />;
   }
 
   if (places.length) {
@@ -293,28 +293,15 @@ function InputView({
   );
 }
 
-function SearchView({ lookup, error }: { lookup: Lookup | null; error: string | null }) {
-  const checks = lookup?.checks ?? [];
+/** One general message while the lookup runs; the API's progress lines aren't shown. */
+function SearchView({ error }: { error: string | null }) {
   return (
     <>
       <h1 className={`serif ${a.title}`}>Looking you up</h1>
-      <ul className={s.progress} aria-live="polite">
-        {checks.map((c) => (
-          <li key={c.key} data-state={c.state}>
-            {c.state === "done" ? (
-              <span className={s.tick}>
-                <Check size={16} />
-              </span>
-            ) : (
-              <span className={c.state === "running" ? s.ring : s.ringIdle} />
-            )}
-            <span>
-              {c.label}
-              {c.state === "done" && <span className="visually-hidden"> (done)</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <p className={s.looking} role="status">
+        <span className={s.ring} aria-hidden="true" />
+        Finding the places where people buy from you
+      </p>
       {error && <ErrorLine message={error} />}
       <p className={s.note} style={{ marginTop: 24 }}>
         You can leave this page. We’ll keep going.
