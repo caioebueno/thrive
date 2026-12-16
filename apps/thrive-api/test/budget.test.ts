@@ -103,6 +103,10 @@ describe("PUT /v1/budget", () => {
     [{ weekly_amount_cents: "100" }],
     [{}],
     [{ weekly_amount_cents: 1_000_000_000 }],
+    [{ weekly_amount_cents: null }],
+    [{ weekly_amount_cents: 28.999999999999996 }],
+    [{ weekly_amount_cents: 1e21 }],
+    [{ weekly_amount_cents: [10000] }],
   ])("refuses %j as amount_invalid", async (body) => {
     const res = await req("PUT", "/v1/budget", body);
     expect(res.statusCode).toBe(422);

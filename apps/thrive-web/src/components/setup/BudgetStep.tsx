@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, load, preload } from "@/lib/api";
+import { applyEdit, display, formatMoney, fromMinor, moneyFormat, plainFromPaste, toMinor } from "@/lib/money";
 import { rememberStep, STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
 import { AlertCircle, ArrowLeft, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
@@ -14,60 +15,6 @@ interface Budget {
   suggested_cents: number;
   min_cents: number;
   currency: string;
-}
-
-/** Digits after the decimal point: 2 for USD, 0 for JPY. */
-function digitsOf(currency: string): number {
-  try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ?? 2;
-  } catch {
-    return 2;
-  }
-}
-
-/** The currency sign and which side of the number it goes on: "$" before, "kr" after. */
-function signOf(currency: string): { sign: string; after: boolean } {
-  try {
-    const parts = new Intl.NumberFormat("en-US", { style: "currency", currency }).formatToParts(1);
-    const i = parts.findIndex((p) => p.type === "currency");
-    const n = parts.findIndex((p) => p.type === "integer");
-    return { sign: parts[i]?.value ?? currency, after: i > n };
-  } catch {
-    return { sign: currency, after: true };
-  }
-}
-
-/** Minor units → what goes in the field: 10000 → "100", 3550 → "35.50". */
-function toField(minor: number, digits: number): string {
-  const v = minor / 10 ** digits;
-  return Number.isInteger(v) ? String(v) : v.toFixed(digits);
-}
-
-/** "$35", "$35.50", "¥1,050" */
-function money(minor: number, currency: string, digits: number): string {
-  const v = minor / 10 ** digits;
-  try {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency,
-      minimumFractionDigits: Number.isInteger(v) ? 0 : digits,
-    }).format(v);
-  } catch {
-    return `${v} ${currency}`;
-  }
-}
-
-/** What they typed → minor units, or an error that says how to fix it. */
-function parseAmount(text: string, digits: number): { minor: number } | { error: string } {
-  const v = text.replace(/[\s,]/g, "");
-  if (!v) return { error: "Enter an amount, like 100." };
-  const pattern = digits === 0 ? /^\d+$/ : new RegExp(`^(\\d+)(\\.\\d{1,${digits}})?$|^\\.\\d{1,${digits}}$`);
-  if (!pattern.test(v)) {
-    return { error: digits === 0 ? "Use whole numbers only, like 100." : "Use numbers only, like 100 or 99.50." };
-  }
-  const minor = Math.round(Number(v) * 10 ** digits);
-  if (minor <= 0) return { error: "Enter an amount more than 0." };
-  return { minor };
 }
 
 function newKey(): string {
@@ -99,16 +46,56 @@ export function BudgetStep() {
 
 function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
   const router = useRouter();
-  const digits = digitsOf(budget.currency);
-  const { sign, after } = signOf(budget.currency);
-  const [value, setValue] = useState(() => toField(budget.weekly_amount_cents ?? budget.suggested_cents, digits));
+  const f = useMemo(() => moneyFormat(budget.currency), [budget.currency]);
+  // `plain` is the amount as typed ("1250.5"); the field shows it grouped ("1,250.5" or "1.250,5").
+  const [plain, setPlain] = useState(() => fromMinor(budget.weekly_amount_cents ?? budget.suggested_cents, f.digits));
+  // Where the caret goes after the field is re-rendered with new grouping.
+  const caretNext = useRef<number | null>(null);
   const [busy, setBusy] = useState<"save" | "back" | null>(null);
   const [errors, setErrors] = useState<{ amount?: string; page?: string }>({});
   const inputRef = useRef<HTMLInputElement>(null);
   // One key per visit, so a double tap or a retry after a lost response starts setup once.
   const key = useRef(newKey());
 
-  const tooLow = `The lowest Meta allows for this ad account is ${money(budget.min_cents, budget.currency, digits)} a week.`;
+  const tooLow = `The lowest Meta allows for this ad account is ${formatMoney(budget.min_cents, f)} a week.`;
+  const text = display(plain, f);
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (el && caretNext.current !== null && document.activeElement === el) {
+      el.setSelectionRange(caretNext.current, caretNext.current);
+    }
+    caretNext.current = null;
+  });
+
+  const accept = (next: { plain: string; caret: number }) => {
+    caretNext.current = next.caret;
+    setPlain(next.plain);
+    if (errors.amount) setErrors({ ...errors, amount: undefined });
+  };
+
+  // Backspace or Delete next to a grouping separator removes the digit beside it, not the separator.
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    const el = e.currentTarget;
+    const at = el.selectionStart ?? 0;
+    if (at !== el.selectionEnd) return;
+    if (e.key === "Backspace" && at > 0 && el.value[at - 1] === f.group) el.setSelectionRange(at - 1, at - 1);
+    if (e.key === "Delete" && el.value[at] === f.group) el.setSelectionRange(at + 1, at + 1);
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const el = e.currentTarget;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    const pasted = plainFromPaste(e.clipboardData.getData("text"), f);
+    const before = el.value.slice(0, start);
+    const after = el.value.slice(end);
+    // Paste into an empty or fully selected field: take the pasted amount as it is.
+    if (!before && !after) return accept({ plain: pasted, caret: display(pasted, f).length });
+    const raw = before + display(pasted, f) + after;
+    accept(applyEdit(raw, start + display(pasted, f).length, f, null));
+  };
 
   /** The screen is out of date: open the one for the current step. */
   const reopen = async () => {
@@ -119,19 +106,19 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    const parsed = parseAmount(value, digits);
-    if ("error" in parsed) {
-      setErrors({ amount: parsed.error });
+    const minor = toMinor(plain, f.digits);
+    if (!minor) {
+      setErrors({ amount: plain ? "Enter an amount more than 0." : "Enter an amount, like 100." });
       return inputRef.current?.focus();
     }
-    if (parsed.minor < budget.min_cents) {
+    if (minor < budget.min_cents) {
       setErrors({ amount: tooLow });
       return inputRef.current?.focus();
     }
     setBusy("save");
     const res = await api<{ step: Step }>("/v1/budget", {
       method: "PUT",
-      body: { weekly_amount_cents: parsed.minor },
+      body: { weekly_amount_cents: minor },
       headers: { "Idempotency-Key": key.current },
     });
     if (res.ok) {
@@ -162,7 +149,11 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
     setErrors({ page: res.error.message });
   };
 
-  const signEl = <span className={s.moneySign}>{sign}</span>;
+  const signEl = (
+    <span className={s.moneySign} aria-hidden="true">
+      {f.sign}
+    </span>
+  );
 
   return (
     <>
@@ -178,25 +169,35 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
         <div className={a.field}>
           <label className={a.label} htmlFor="weekly-budget">
             Weekly budget
+            <span className="sr-only">, in {f.name}</span>
           </label>
           <div className={s.money} data-invalid={errors.amount ? true : undefined}>
-            {!after && signEl}
+            {!f.signAfter && signEl}
             <input
               ref={inputRef}
               id="weekly-budget"
               className={s.moneyInput}
-              value={value}
+              value={text}
               onChange={(e) => {
-                setValue(e.target.value);
-                if (errors.amount) setErrors({ ...errors, amount: undefined });
+                const el = e.target;
+                const caret = el.selectionStart ?? el.value.length;
+                // A "." or "," just typed is the decimal separator, whichever one the keypad has.
+                // Some keyboards insert several characters at once, so take the last one in what was inserted.
+                const typed = (e.nativeEvent as InputEvent).data ?? "";
+                const sep = Math.max(typed.lastIndexOf("."), typed.lastIndexOf(","));
+                const typedAt = sep >= 0 ? caret - typed.length + sep : null;
+                accept(applyEdit(el.value, caret, f, typedAt));
               }}
-              inputMode={digits === 0 ? "numeric" : "decimal"}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              inputMode={f.digits === 0 ? "numeric" : "decimal"}
               autoComplete="off"
-              maxLength={12}
+              autoCorrect="off"
+              spellCheck={false}
               aria-invalid={errors.amount ? true : undefined}
               aria-describedby={errors.amount ? "weekly-budget-error" : undefined}
             />
-            {after && signEl}
+            {f.signAfter && signEl}
           </div>
           {errors.amount && (
             <p id="weekly-budget-error" className={a.fieldError}>
