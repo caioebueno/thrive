@@ -1,0 +1,41 @@
+import { Resend } from "resend";
+
+export interface SignInEmail {
+  to: string;
+  link: string;
+  kind: "signup" | "login";
+}
+
+export interface Mailer {
+  sendSignInLink(email: SignInEmail): Promise<void>;
+}
+
+const COPY = {
+  signup: { subject: "Finish creating your Thrive account", lead: "Use this link to finish creating your account." },
+  login: { subject: "Your Thrive sign-in link", lead: "Use this link to sign in to Thrive." },
+};
+
+export function signInEmailContent({ link, kind }: SignInEmail): { subject: string; html: string; text: string } {
+  const c = COPY[kind];
+  const note = "It works once and expires in 15 minutes. If you didn't ask for it, you can ignore this email.";
+  const text = `${c.lead}\n\n${link}\n\n${note}\n\nThrive`;
+  const html = `<!doctype html><html><body style="margin:0;background:#ffffff;font-family:Inter,system-ui,-apple-system,sans-serif;color:#1c1c1c">
+<div style="max-width:480px;margin:0 auto;padding:40px 24px">
+<p style="font-family:Georgia,serif;font-size:24px;line-height:32px;margin:0 0 24px">Thrive</p>
+<p style="font-size:16px;line-height:24px;margin:0 0 24px">${c.lead}</p>
+<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#2f7d4f;color:#ffffff;text-decoration:none;font-weight:500;font-size:16px;line-height:44px;padding:0 24px;border-radius:22px">${kind === "signup" ? "Finish creating my account" : "Sign in to Thrive"}</a></p>
+<p style="font-size:14px;line-height:20px;color:#6b6b6b;margin:0">${note}</p>
+</div></body></html>`;
+  return { subject: c.subject, html, text };
+}
+
+export function resendMailer(apiKey: string, from: string): Mailer {
+  const resend = new Resend(apiKey);
+  return {
+    async sendSignInLink(email) {
+      const { subject, html, text } = signInEmailContent(email);
+      const { error } = await resend.emails.send({ from, to: email.to, subject, html, text });
+      if (error) throw new Error(`Resend: ${error.name}: ${error.message}`);
+    },
+  };
+}

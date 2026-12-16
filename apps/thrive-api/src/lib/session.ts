@@ -30,6 +30,6 @@ export function sessionUserId(req: FastifyRequest): string | null {
 
 export function requireUserId(req: FastifyRequest): string {
   const id = sessionUserId(req);
-  if (!id) throw new ApiError(401, "unauthenticated", "Please log in again");
+  if (!id) throw new ApiError(401, "not_signed_in", "Log in to continue.");
   return id;
 }
