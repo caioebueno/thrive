@@ -20,9 +20,18 @@ enum Step {
 enum LookupStatus {
   queued
   running
-  found
-  nothing_found
+  /// At least one place found
+  done
+  /// Nothing found; the screen asks the owner where they sell
+  empty
   failed
+}
+
+/// How sure the lookup is that a place belongs to this business. low shows "Not sure" and starts unchecked.
+enum Confidence {
+  low
+  medium
+  high
 }
 
 enum PlaceSource {
@@ -90,6 +99,8 @@ model Business {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   name        String
   phone       String?
+  /// What the owner typed in "How do people find you online?": a link, @handle or phone number
+  presence    String?
   /// Free text the owner typed in "What did we miss?"
   userNotes   String?
   /// Daily ad budget chosen in the budget step
@@ -106,15 +117,27 @@ model Place {
   id         String      @id @default(cuid())
   businessId String
   business   Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  /// e.g. website, doordash, google_maps, instagram, whatsapp, phone
+  /// The lookup that found it; null for places the owner added
+  lookupId   String?
+  /// website, online_ordering, delivery_app, marketplace, booking, social_shop, whatsapp, sms, phone or other
   kind       String
+  /// Shown in bold, e.g. "Your website", "DoorDash", "Phone"
+  name       String      @default("")
+  /// Right-hand text, e.g. "Online orders", "Delivery", "Calls"
   label      String
   url        String?
+  /// E.164, for phone, WhatsApp and SMS places
+  phone      String?
   source     PlaceSource
+  confidence Confidence  @default(medium)
+  /// Ticked on "Where you sell"
+  checked    Boolean     @default(true)
+  /// Set when the owner presses "Looks right" with it ticked
   confirmed  Boolean     @default(false)
   createdAt  DateTime    @default(now())
 
   @@index([businessId])
+  @@index([lookupId])
 }
 
 model Lookup {
@@ -124,6 +147,14 @@ model Lookup {
   status      LookupStatus @default(queued)
   attempt     Int          @default(1)
   query       String
+  /// "What did we miss?" text this attempt searched with
+  hint        String?
+  /// Progress lines for "Looking you up": [{key, label, state}]
+  checks      Json?
+  /// Tokens and searches used, for cost tracking
+  usage       Json?
+  /// Measured cost of this lookup in millionths of a dollar
+  costMicros  Int?
   error       String?
   startedAt   DateTime?
   finishedAt  DateTime?
@@ -140,6 +171,8 @@ model SupportRequest {
   /// Phone number in E.164 (whatsapp/sms/phone) or an email address
   contact   String
   note      String?
+  /// Why they asked, e.g. no_online_presence
+  reason    String?
   /// Step the user was on when they asked for help
   step      Step
   handledAt DateTime?
