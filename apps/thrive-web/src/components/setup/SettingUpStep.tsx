@@ -1,126 +1,70 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { api, type ApiErrorBody } from "@/lib/api";
-import { STEP_PATH, useMe } from "@/lib/session";
-import a from "../auth/auth.module.css";
-import { AlertCircle, Spinner } from "../icons";
-import { StepLoading } from "./StepLoading";
-import s from "./setup.module.css";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { useMe } from "@/lib/session";
+import { Logo } from "../Logo";
+import s from "./settingUp.module.css";
 
-interface SetupStatus {
-  status: "running" | "ready" | "failed";
-  business_name: string | null;
-  notify_email: string;
-  error: ApiErrorBody | null;
-}
-
-/** The API spec asks for a poll every 5 seconds: the screen promises no time, so it shows no progress. */
-const POLL_MS = 5000;
-
-/** Setting up: shown after the budget until setup finishes, then opens the app. Nothing else is reachable. */
+/**
+ * Setting up, as on the Feed-Waiting-Design board. For now it stays on this loading screen:
+ * there's no first day to open yet, so it doesn't move on or show errors.
+ */
 export function SettingUpStep() {
-  const me = useMe((step) => step === "setting_up");
+  const me = useMe((step) => step === "setting_up" || step === "ready");
   const router = useRouter();
-  const [setup, setSetup] = useState<SetupStatus | null>(null);
-  const [busy, setBusy] = useState<"retry" | "logout" | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  const poll = useCallback(async () => {
-    const res = await api<SetupStatus>("/v1/setup");
-    if (!res.ok) {
-      if (res.error.code === "not_signed_in") router.replace("/login?error=not_signed_in");
-      // wrong_step and network errors: keep the last answer and ask again on the next poll.
-      return;
-    }
-    if (res.data.status === "ready") {
-      router.replace(STEP_PATH.ready);
-      return;
-    }
-    setSetup(res.data);
-  }, [router]);
-
-  useEffect(() => {
-    if (!me) return;
-    void poll();
-    const id = setInterval(() => void poll(), POLL_MS);
-    return () => clearInterval(id);
-  }, [me, poll]);
-
-  async function retry() {
-    setBusy("retry");
-    setActionError(null);
-    const res = await api<{ status: SetupStatus["status"] }>("/v1/setup/retry", { method: "POST" });
-    setBusy(null);
-    if (!res.ok) return setActionError(res.error.message);
-    await poll();
-  }
+  const [leaving, setLeaving] = useState(false);
 
   async function logOut() {
-    setBusy("logout");
+    setLeaving(true);
     await api("/v1/auth/logout", { method: "POST" });
     router.replace("/login");
   }
 
-  if (!me || !setup) return <StepLoading title="Setting up" />;
-
-  const name = setup.business_name ?? me.business?.name ?? "your business";
-  const failed = setup.status === "failed";
-
   return (
-    <>
-      {failed ? (
-        <>
-          <h1 className={`serif ${a.title}`}>We couldn’t finish setting up</h1>
-          <div className={a.fields}>
-            <ErrorLine message={actionError ?? setup.error?.message ?? "Something went wrong on our side. Try again in a moment."} />
-            <button type="button" className={a.primary} onClick={retry} aria-busy={busy === "retry"} disabled={busy !== null}>
-              {busy === "retry" ? (
-                <>
-                  <Spinner />
-                  Trying again
-                </>
-              ) : (
-                "Try again"
-              )}
-            </button>
-          </div>
-        </>
-      ) : (
-        <div role="status">
+    <div className={s.page}>
+      <header className={s.top}>
+        <Logo />
+        <button type="button" className={s.logout} onClick={logOut} disabled={leaving}>
+          <LogOutIcon />
+          Log out
+        </button>
+      </header>
+      <main className={s.center}>
+        <div className={s.body} role="status">
           <span className={s.pulse} aria-hidden="true">
-            <span className={s.pulseRing} />
-            <span className={s.pulseRing} />
-            <span className={s.pulseDot} />
+            <span className={s.ring} />
+            <span className={s.ring} />
+            <span className={s.dot} />
           </span>
-          <p className={s.eyebrow}>Setting up</p>
-          <h1 className={`serif ${a.title}`}>
-            We’re getting to know <span className={s.nameLine}>{name}</span>
+          <span className={s.eyebrow}>Setting up</span>
+          <h1 className={`serif ${s.title}`}>
+            We’re getting to know
+            <br />
+            {me ? (me.business?.name ?? "your business") : "\u00a0"}
           </h1>
-          <p className={a.lead}>We’ll email you when your first day is ready.</p>
-          <p className={s.emailChip}>
-            <MailIcon />
-            <span>{setup.notify_email}</span>
-          </p>
-          <p className={s.note}>You can close this tab.</p>
+          <p className={s.lead}>We’ll email you when your first day is ready.</p>
+          {me && (
+            <span className={s.chip}>
+              <MailIcon />
+              <span>{me.user.email}</span>
+            </span>
+          )}
         </div>
-      )}
-      <button type="button" className={s.logout} onClick={logOut} disabled={busy !== null}>
-        Log out
-      </button>
-    </>
+      </main>
+      <p className={s.foot}>You can close this tab.</p>
+    </div>
   );
 }
 
-function ErrorLine({ message }: { message: string }) {
+function LogOutIcon() {
   return (
-    <div className={a.pageError} role="alert">
-      <span className={a.icon}>
-        <AlertCircle />
-      </span>
-      <span>{message}</span>
-    </div>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </svg>
   );
 }
 
