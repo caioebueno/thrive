@@ -35,6 +35,12 @@ A team session never opens owner routes and an owner session never opens team ro
 
 Team members come from config, for now one admin: set `TEAM_ADMIN_EMAIL` on thrive-api. The member is checked on every request, so changing or clearing it signs the old address out at once. Each team route lists the roles it accepts (only `admin` today), so more roles or a members table can be added later without changing the routes.
 
+### Reset data (staging only)
+
+On staging, the team admin sees a "Staging" tag and a **Reset data** button on thrive-team's Companies page. After typing RESET it deletes every owner account and everything under it (Meta connection, business, places, crawls, budget, setup, support requests) and all sign-in links, so onboarding can be tested from scratch. The admin stays signed in.
+
+It is controlled by `DEPLOY_ENV` on thrive-api: `staging` or `local` allow it; `production`, the default when it isn't set, hides the button and makes `POST /v1/team/admin/reset-data` answer 404. Only set `DEPLOY_ENV=staging` on a service whose database is a test one.
+
 ## Scripts
 
 - `pnpm dev` / `pnpm build` / `pnpm test` / `pnpm lint` / `pnpm typecheck` — run through Turbo across all workspaces.

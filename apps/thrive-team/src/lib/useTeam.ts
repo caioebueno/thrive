@@ -4,15 +4,25 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
-/** The signed-in staff email; sends anyone without a team session to /login. */
-export function useTeamEmail(): string | null {
+export interface TeamMe {
+  account_type: "team";
+  email: string;
+  role: string;
+  /** local, staging or production: from thrive-api's DEPLOY_ENV. */
+  environment: string;
+  /** Only off production, for the admin. */
+  can_reset_data: boolean;
+}
+
+/** The signed-in team member; sends anyone without a team session to /login. */
+export function useTeam(): TeamMe | null {
   const router = useRouter();
-  const [email, setEmail] = useState<string | null>(null);
+  const [me, setMe] = useState<TeamMe | null>(null);
   useEffect(() => {
-    api<{ email: string }>("/v1/team/me").then((res) => {
-      if (res.ok) setEmail(res.data.email);
+    api<TeamMe>("/v1/team/me").then((res) => {
+      if (res.ok) setMe(res.data);
       else router.replace("/login?error=not_signed_in");
     });
   }, [router]);
-  return email;
+  return me;
 }

@@ -100,6 +100,7 @@ async function main(): Promise<void> {
       setup,
       setups,
       teamMembers: teamRoster(e.TEAM_ADMIN_EMAIL),
+      deployEnv: e.DEPLOY_ENV,
       teamWebUrl: e.TEAM_WEB_URL.replace(/\/$/, ""),
       team: prismaTeamStore(db),
       tokenKey: e.TOKEN_ENC_KEY,
