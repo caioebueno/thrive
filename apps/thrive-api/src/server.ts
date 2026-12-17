@@ -12,6 +12,7 @@ import { budgetRoutes } from "./routes/budget.js";
 import { setupRoutes } from "./routes/setup.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { teamRoutes } from "./routes/team.js";
+import { teamRoster } from "./lib/access.js";
 
 export interface BuildOptions extends FastifyServerOptions {
   sessionSecret: string;
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
       webUrl,
       setup,
       setups,
-      teamEmails: e.TEAM_EMAILS,
+      teamMembers: teamRoster(e.TEAM_ADMIN_EMAIL),
       teamWebUrl: e.TEAM_WEB_URL.replace(/\/$/, ""),
       team: prismaTeamStore(db),
       tokenKey: e.TOKEN_ENC_KEY,

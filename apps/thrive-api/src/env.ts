@@ -30,11 +30,11 @@ const EnvSchema = z.object({
   SETUP_CREATE_PAUSED_CAMPAIGN: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   /** Where the thrive-team app is served; team sign-in links and redirects go here. */
   TEAM_WEB_URL: z.string().url().default("http://localhost:3002"),
-  /** Comma-separated emails of Thrive staff allowed into /team. Empty: nobody can sign in there. */
-  TEAM_EMAILS: z
-    .string()
-    .default("")
-    .transform((v) => v.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)),
+  /** The one Thrive staff email that may sign in to thrive-team, as admin. Unset: nobody can. See lib/access.ts. */
+  TEAM_ADMIN_EMAIL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().toLowerCase().email().optional(),
+  ),
   LOOKUP_COST_CAP_USD: z.coerce.number().positive().max(10).default(0.6),
 });
 

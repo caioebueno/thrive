@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@prisma/client";
+import { findMember, type TeamMember, type TeamRole } from "./access.js";
 import { ApiError } from "./errors.js";
 import type { Step } from "./onboarding.js";
 
@@ -27,13 +28,17 @@ export function clearTeamSession(reply: FastifyReply): void {
   reply.clearCookie(TEAM_COOKIE, { path: "/" });
 }
 
-/** The signed-in staff email. Checked against the list on every request, so taking someone off it signs them out. */
-export function requireTeam(req: FastifyRequest, allowed: string[]): string {
+/**
+ * The signed-in team member, if their role is one of `roles`. Checked against the roster on every request,
+ * so taking someone off it (or changing TEAM_ADMIN_EMAIL) signs them out at once.
+ */
+export function requireTeam(req: FastifyRequest, roster: TeamMember[], roles: readonly TeamRole[]): TeamMember {
   const raw = req.cookies[TEAM_COOKIE];
   const result = raw ? req.unsignCookie(raw) : null;
-  const email = result?.valid ? result.value : null;
-  if (!email || !allowed.includes(email)) throw new ApiError(401, "not_signed_in", "Sign in to the team area to continue.");
-  return email;
+  const member = result?.valid && result.value ? findMember(roster, result.value) : null;
+  if (!member) throw new ApiError(401, "not_signed_in", "Sign in to the team area to continue.");
+  if (!roles.includes(member.role)) throw new ApiError(403, "not_allowed", "Your team role can't open this.");
+  return member;
 }
 
 export interface CompanyRow {

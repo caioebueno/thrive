@@ -39,7 +39,7 @@ describe("team sign-in", () => {
     const cookie = cookieFrom(verify.headers["set-cookie"]);
     expect(cookie).toMatch(/^thrive_team=/);
     const me = await t.app.inject({ method: "GET", url: "/v1/team/me", headers: { cookie } });
-    expect(me.json()).toEqual({ email: TEAM_EMAIL });
+    expect(me.json()).toEqual({ account_type: "team", email: TEAM_EMAIL, role: "admin" });
     // No owner account is made for staff.
     expect(t.mem.users.size).toBe(0);
   });
@@ -74,8 +74,14 @@ describe("team sign-in", () => {
 
   it("signs out someone taken off the list", async () => {
     const cookie = await teamCookie();
-    t.app.deps.teamEmails = [];
+    t.app.deps.teamMembers = [];
     expect((await t.app.inject({ method: "GET", url: "/v1/team/me", headers: { cookie } })).statusCode).toBe(401);
+  });
+
+  it("doesn't open owner routes with a team session", async () => {
+    const cookie = await teamCookie();
+    expect(cookie).toMatch(/^thrive_team=/);
+    expect((await t.app.inject({ method: "GET", url: "/v1/me", headers: { cookie } })).statusCode).toBe(401);
   });
 
   it("doesn't open with an owner's session", async () => {
@@ -154,5 +160,17 @@ describe("GET /v1/team/companies/:id", () => {
     const cookie = await teamCookie();
     expect((await t.app.inject({ method: "GET", url: "/v1/team/companies/nope", headers: { cookie } })).statusCode).toBe(404);
     expect((await t.app.inject({ method: "GET", url: "/v1/team/companies/nope" })).statusCode).toBe(401);
+  });
+});
+
+describe("team roster from config", () => {
+  it("has one admin when TEAM_ADMIN_EMAIL is set, nobody when it isn't", async () => {
+    const { teamRoster } = await import("../src/lib/access.js");
+    const { loadEnv } = await import("../src/env.js");
+    expect(teamRoster(" Admin@Thrive.com ")).toEqual([{ email: "admin@thrive.com", role: "admin" }]);
+    expect(teamRoster(undefined)).toEqual([]);
+    const base = { DATABASE_URL: "postgresql://x/db", REDIS_URL: "redis://x", SESSION_SECRET: "s".repeat(32), TOKEN_ENC_KEY: "a".repeat(64), APP_URL: "http://api.test", WEB_URL: "http://web.test" } as NodeJS.ProcessEnv;
+    expect(loadEnv({ ...base, TEAM_ADMIN_EMAIL: "" }).TEAM_ADMIN_EMAIL).toBeUndefined();
+    expect(loadEnv({ ...base, TEAM_ADMIN_EMAIL: "Admin@Thrive.com" }).TEAM_ADMIN_EMAIL).toBe("admin@thrive.com");
   });
 });

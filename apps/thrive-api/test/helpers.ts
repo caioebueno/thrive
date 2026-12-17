@@ -491,7 +491,7 @@ export async function testApp(
       fetchPage: web.fetchPage,
       setup: setup.store,
       setups: setupQueue,
-      teamEmails: [TEAM_EMAIL],
+      teamMembers: [{ email: TEAM_EMAIL, role: "admin" }],
       teamWebUrl: "http://team.test",
       team: memoryTeamStore(mem, biz, clock),
       ...depOverrides,
