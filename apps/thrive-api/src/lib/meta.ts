@@ -29,6 +29,8 @@ export interface MetaToken {
 
 export interface MetaUser {
   id: string;
+  /** The Facebook profile name, shown in Settings. */
+  name: string | null;
   granted: string[];
   declined: string[];
 }
@@ -152,11 +154,12 @@ export function graphClient(opts: { appId: string; appSecret: string; version: s
 
     async me(token) {
       const [user, perms] = await Promise.all([
-        call<{ id: string }>("me", { fields: "id", access_token: token }),
+        call<{ id: string; name?: string }>("me", { fields: "id,name", access_token: token }),
         call<{ data: { permission: string; status: string }[] }>("me/permissions", { access_token: token }),
       ]);
       return {
         id: user.id,
+        name: user.name ?? null,
         granted: perms.data.filter((p) => p.status === "granted").map((p) => p.permission),
         declined: perms.data.filter((p) => p.status !== "granted").map((p) => p.permission),
       };

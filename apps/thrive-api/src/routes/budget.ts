@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { FALLBACK_MIN_DAILY, formatMoney, MAX_WEEKLY_MINOR, suggestedWeekly, weeklyMin } from "../lib/budget.js";
 import { decrypt } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
@@ -20,21 +20,7 @@ export const budgetRoutes: FastifyPluginAsync = async (app) => {
     return { userId, step };
   }
 
-  /** The ad account's currency and weekly minimum. Falls back to 1.00 a day when Meta doesn't answer. */
-  async function limits(req: FastifyRequest, userId: string): Promise<{ currency: string; minWeekly: number }> {
-    const c = await store.getConnection(userId);
-    if (!c?.adAccountId) throw new ApiError(409, "not_connected", "Pick an ad account first.");
-    const currency = c.adAccountCurrency ?? "USD";
-    let minDaily: number | null = null;
-    if (app.deps.meta) {
-      try {
-        minDaily = await app.deps.meta.client.minDailyBudget(decrypt(c.accessTokenEnc, app.deps.tokenKey), c.adAccountId);
-      } catch (err) {
-        req.log.warn({ err }, "Meta min_daily_budget failed; using the fallback minimum");
-      }
-    }
-    return { currency, minWeekly: weeklyMin(minDaily ?? FALLBACK_MIN_DAILY) };
-  }
+  const limits = (req: FastifyRequest, userId: string) => budgetLimits(app, req, userId);
 
   /** What "Set your budget" opens with: the saved amount, or a suggestion, in the ad account's currency. */
   app.get("/budget", async (req) => {
@@ -89,6 +75,26 @@ export const budgetRoutes: FastifyPluginAsync = async (app) => {
     return { weekly_amount_cents: amount, currency, step: "setting_up" as const };
   });
 };
+
+/** The ad account's currency and weekly minimum. Falls back to 1.00 a day when Meta doesn't answer. */
+export async function budgetLimits(
+  app: FastifyInstance,
+  req: FastifyRequest,
+  userId: string,
+): Promise<{ currency: string; minWeekly: number }> {
+  const c = await app.deps.store.getConnection(userId);
+  if (!c?.adAccountId) throw new ApiError(409, "not_connected", "Pick an ad account first.");
+  const currency = c.adAccountCurrency ?? "USD";
+  let minDaily: number | null = null;
+  if (app.deps.meta) {
+    try {
+      minDaily = await app.deps.meta.client.minDailyBudget(decrypt(c.accessTokenEnc, app.deps.tokenKey), c.adAccountId);
+    } catch (err) {
+      req.log.warn({ err }, "Meta min_daily_budget failed; using the fallback minimum");
+    }
+  }
+  return { currency, minWeekly: weeklyMin(minDaily ?? FALLBACK_MIN_DAILY) };
+}
 
 function idempotencyKey(req: FastifyRequest): string | null {
   const raw = req.headers["idempotency-key"];

@@ -38,6 +38,10 @@ export interface PlaceRecord {
   source: "lookup" | "user";
   confidence: Confidence;
   checked: boolean;
+  /** On the owner's list of places: set by "Looks right" and changed from Settings. */
+  confirmed: boolean;
+  /** The lookup that found it; null for places the owner added. */
+  lookupId: string | null;
 }
 
 export interface LookupPatch {
@@ -73,6 +77,8 @@ export interface BusinessStore {
   getBusiness(userId: string): Promise<BusinessRecord | null>;
   /** Saves name and presence. When either changes, earlier places are removed, since they were for another search. */
   saveBusiness(userId: string, b: { name: string; presence: string; phone: string | null }): Promise<BusinessRecord>;
+  /** Changes only the name, from Settings. Places stay. */
+  renameBusiness(userId: string, name: string): Promise<void>;
   createLookup(businessId: string, l: { query: string; hint: string | null; attempt: number; checks: Check[] }): Promise<LookupRecord>;
   getLookup(id: string): Promise<LookupRecord | null>;
   latestLookup(businessId: string): Promise<LookupRecord | null>;
@@ -84,6 +90,8 @@ export interface BusinessStore {
   setChecked(businessId: string, places: { id: string; checked: boolean }[]): Promise<void>;
   /** Marks ticked places confirmed and unticked ones not. */
   confirmPlaces(businessId: string): Promise<number>;
+  /** Puts places on the owner's list or takes them off (checked and confirmed together), from Settings. */
+  setListed(businessId: string, ids: string[], listed: boolean): Promise<void>;
   createSupportRequest(r: SupportRequestInput): Promise<{ id: string }>;
   getBudget(userId: string): Promise<BudgetRecord | null>;
   /** Saves the weekly budget on the owner's business. */
@@ -100,6 +108,8 @@ function toPlace(p: {
   source: string;
   confidence: string;
   checked: boolean;
+  confirmed: boolean;
+  lookupId: string | null;
 }): PlaceRecord {
   return { ...p, kind: p.kind as Kind, source: p.source as PlaceRecord["source"], confidence: p.confidence as Confidence };
 }
@@ -216,6 +226,14 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
       await db.$transaction(
         places.map((p) => db.place.updateMany({ where: { id: p.id, businessId }, data: { checked: p.checked } })),
       );
+    },
+
+    async renameBusiness(userId, name) {
+      await db.business.update({ where: { userId }, data: { name } });
+    },
+
+    async setListed(businessId, ids, listed) {
+      await db.place.updateMany({ where: { businessId, id: { in: ids } }, data: { checked: listed, confirmed: listed } });
     },
 
     async confirmPlaces(businessId) {

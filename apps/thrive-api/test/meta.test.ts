@@ -105,6 +105,6 @@ describe("graphClient", () => {
         { data: [{ permission: "ads_management", status: "granted" }, { permission: "pages_show_list", status: "declined" }] },
       ],
     });
-    expect(await client(f).me("tok")).toEqual({ id: "42", granted: ["ads_management"], declined: ["pages_show_list"] });
+    expect(await client(f).me("tok")).toEqual({ id: "42", name: null, granted: ["ads_management"], declined: ["pages_show_list"] });
   });
 });

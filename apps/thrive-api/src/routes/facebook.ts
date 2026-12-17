@@ -50,10 +50,12 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
   // Facebook sends the browser here after the person approves or cancels.
   app.get("/facebook/callback", async (req, reply) => {
     const q = req.query as { code?: string; state?: string; error?: string };
-    const fail = (reason: ConnectFailure) => reply.redirect(`${webUrl}/setup/connect?reason=${reason}`);
-
     const userId = sessionUserId(req);
     if (!userId) return reply.redirect(`${webUrl}/login?error=not_signed_in`);
+    // Someone already set up came from Settings ("use a different Facebook account"): send them back there.
+    const fromSettings = (await store.getStep(userId)) === "ready";
+    const fail = (reason: ConnectFailure) =>
+      reply.redirect(fromSettings ? `${webUrl}/settings?facebook=${reason}` : `${webUrl}/setup/connect?reason=${reason}`);
     if (q.error) return fail("denied");
     if (!q.code || !validState(app, q.state, userId, now())) return fail("expired");
 
@@ -76,6 +78,7 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
         tokenExpiresAt: token.expiresAt,
         scopes: user.granted,
       });
+      if (fromSettings) return reply.redirect(`${webUrl}/settings?facebook=connected`);
       const step = await store.getStep(userId);
       if (step && EARLY_STEPS.includes(step)) await store.setStep(userId, "pick_assets");
       return reply.redirect(`${webUrl}/setup/pick`);
@@ -180,7 +183,7 @@ function validState(app: FastifyInstance, state: string | undefined, userId: str
 
 type AccountWithSpend = MetaAdAccount & { lastSpendAt: Date | null };
 
-async function loadAssets(client: MetaClient, token: string, req: FastifyRequest) {
+export async function loadAssets(client: MetaClient, token: string, req: FastifyRequest) {
   try {
     const [accounts, pages] = await Promise.all([client.adAccounts(token), client.pages(token)]);
     const adAccounts: AccountWithSpend[] = await Promise.all(
