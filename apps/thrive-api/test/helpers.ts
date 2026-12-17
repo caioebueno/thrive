@@ -11,6 +11,7 @@ import type { Candidate } from "../src/lib/channels.js";
 import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
 import { inlineQueue } from "../src/jobs/lookup.worker.js";
+import { runCounts, type CompanyRow, type TeamStore } from "../src/lib/team.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -48,6 +49,9 @@ export function memoryStore(clock: () => Date) {
       }
       for (const l of links) if (l.id === linkId || (l.email === email && !l.usedAt)) l.usedAt = now;
       return { id: user.id, email: user.email, step: user.step };
+    },
+    async useTeamLink(linkId, email, now) {
+      for (const l of links) if (l.id === linkId || (l.email === email && !l.usedAt)) l.usedAt = now;
     },
     async findMe(userId) {
       return users.get(userId) ?? null;
@@ -369,6 +373,81 @@ export function fakeSearcher() {
   return { searcher, state };
 }
 
+/** In-memory TeamStore over the memory auth and business stores. */
+export function memoryTeamStore(
+  mem: ReturnType<typeof memoryStore>,
+  biz: ReturnType<typeof memoryBusinessStore>,
+  clock: () => Date,
+): TeamStore {
+  const row = (u: MeRecord): CompanyRow => {
+    const b = biz.businesses.get(u.id) ?? null;
+    const c = mem.connections.get(u.id);
+    const lookups = b ? [...biz.lookups.values()].filter((l) => l.businessId === b.id) : [];
+    const budget = biz.budgets.get(u.id);
+    return {
+      userId: u.id,
+      businessId: b?.id ?? null,
+      name: b?.name ?? null,
+      ownerEmail: u.email,
+      step: u.step,
+      signedUpAt: clock(),
+      lastLoginAt: null,
+      pageName: (c?.pageName as string | null) ?? null,
+      adAccountName: (c?.adAccountName as string | null) ?? null,
+      weeklyBudgetCents: budget?.weeklyCents ?? null,
+      currency: budget?.weeklyCents != null ? budget.currency : null,
+      placesKept: b ? (biz.places.get(b.id) ?? []).filter((p) => p.confirmed).length : 0,
+      lastLookupAt: lookups.at(-1)?.createdAt ?? null,
+      lastLookupStatus: lookups.at(-1)?.status ?? null,
+    };
+  };
+  const matching = (q: string | null) => {
+    const needle = q?.toLowerCase();
+    const rows = [...mem.users.values()].map(row);
+    return needle ? rows.filter((r) => r.ownerEmail.includes(needle) || (r.name ?? "").toLowerCase().includes(needle)) : rows;
+  };
+  return {
+    async listCompanies({ q, sort, filter, skip, take }) {
+      const hit = matching(q).filter((r) => (filter === "done" ? r.step === "ready" : filter === "setup" ? r.step !== "ready" : true));
+      if (sort === "name") hit.sort((a, b) => (a.name ?? "\uffff").localeCompare(b.name ?? "\uffff"));
+      else hit.reverse();
+      return hit.slice(skip, skip + take);
+    },
+    async countCompanies(q) {
+      const rows = matching(q);
+      return { all: rows.length, done: rows.filter((r) => r.step === "ready").length };
+    },
+    async getCompany(userId) {
+      const u = mem.users.get(userId);
+      if (!u) return null;
+      const b = biz.businesses.get(userId) ?? null;
+      const runs = b ? [...biz.lookups.values()].filter((l) => l.businessId === b.id).reverse() : [];
+      return {
+        ...row(u),
+        phone: null,
+        presence: b?.presence ?? null,
+        userNotes: null,
+        places: b ? (biz.places.get(b.id) ?? []).map((p) => ({ id: p.id, kind: p.kind, name: p.name, label: p.label, url: p.url, phone: p.phone, source: p.source, confidence: p.confidence, confirmed: p.confirmed })) : [],
+        runs: runs.map((l) => ({
+          id: l.id,
+          status: l.status,
+          attempt: l.attempt,
+          query: b!.name,
+          hint: l.hint,
+          createdAt: l.createdAt,
+          startedAt: null,
+          finishedAt: null,
+          costMicros: l.costMicros ?? null,
+          ...runCounts(l.crawl, l.usage),
+          error: l.error ?? null,
+        })),
+      };
+    },
+  };
+}
+
+export const TEAM_EMAIL = "staff@thrive.com";
+
 export async function testApp(
   overrides: Partial<AppDeps> & { searcher?: PlaceSearcher | null; createPausedCampaign?: boolean } = {},
 ) {
@@ -412,6 +491,9 @@ export async function testApp(
       fetchPage: web.fetchPage,
       setup: setup.store,
       setups: setupQueue,
+      teamEmails: [TEAM_EMAIL],
+      teamWebUrl: "http://team.test",
+      team: memoryTeamStore(mem, biz, clock),
       ...depOverrides,
     },
   });

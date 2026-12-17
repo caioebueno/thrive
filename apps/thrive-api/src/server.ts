@@ -11,6 +11,7 @@ import { businessRoutes } from "./routes/business.js";
 import { budgetRoutes } from "./routes/budget.js";
 import { setupRoutes } from "./routes/setup.js";
 import { settingsRoutes } from "./routes/settings.js";
+import { teamRoutes } from "./routes/team.js";
 
 export interface BuildOptions extends FastifyServerOptions {
   sessionSecret: string;
@@ -38,6 +39,7 @@ export async function buildServer(opts: BuildOptions): Promise<FastifyInstance> 
       await v1.register(budgetRoutes);
       await v1.register(setupRoutes);
       await v1.register(settingsRoutes);
+      await v1.register(teamRoutes);
     },
     { prefix: "/v1" },
   );
@@ -56,6 +58,7 @@ async function main(): Promise<void> {
   const { claudeSearcher } = await import("./lib/placeSearch.js");
   const { startLookupWorker, startSetupWorker } = await import("./jobs/queue.js");
   const { prismaSetupStore } = await import("./lib/setupStore.js");
+  const { prismaTeamStore } = await import("./lib/team.js");
   const e = env();
   const db = new PrismaClient();
   const business = prismaBusinessStore(db);
@@ -95,6 +98,9 @@ async function main(): Promise<void> {
       webUrl,
       setup,
       setups,
+      teamEmails: e.TEAM_EMAILS,
+      teamWebUrl: e.TEAM_WEB_URL.replace(/\/$/, ""),
+      team: prismaTeamStore(db),
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,

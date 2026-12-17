@@ -39,6 +39,8 @@ export interface AuthStore {
   /** Marks this link and every other unused link for the email as used, creates the user if new, records the login. */
   consumeLink(linkId: string, email: string, now: Date): Promise<UserRecord>;
   findMe(userId: string): Promise<MeRecord | null>;
+  /** Marks a team sign-in link (and every other unused one for that address) used. Creates no user. */
+  useTeamLink(linkId: string, email: string, now: Date): Promise<void>;
 
   getStep(userId: string): Promise<Step | null>;
   setStep(userId: string, step: Step): Promise<void>;
@@ -93,6 +95,13 @@ export function prismaStore(db: PrismaClient): AuthStore {
         await tx.magicLink.updateMany({ where: { email, usedAt: null }, data: { usedAt: now } });
         return user;
       });
+    },
+
+    async useTeamLink(linkId, email, now) {
+      await db.$transaction([
+        db.magicLink.update({ where: { id: linkId }, data: { usedAt: now } }),
+        db.magicLink.updateMany({ where: { email, usedAt: null }, data: { usedAt: now } }),
+      ]);
     },
 
     async findMe(userId) {
