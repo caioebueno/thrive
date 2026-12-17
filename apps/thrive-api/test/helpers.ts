@@ -66,7 +66,7 @@ export function memoryStore(clock: () => Date) {
       return connections.get(userId) ?? null;
     },
     async saveConnection(userId, c) {
-      connections.set(userId, { ...c, adAccountId: null, adAccountCurrency: null, pageId: null });
+      connections.set(userId, { ...c, adAccountId: null, adAccountName: null, adAccountCurrency: null, pageId: null, pageName: null });
     },
     async saveSelection(userId, sel) {
       Object.assign(connections.get(userId)!, sel);
@@ -111,6 +111,7 @@ export const page = (over: Partial<MetaPage> = {}): MetaPage => ({ id: "p1", nam
 export function fakeMeta() {
   const state = {
     granted: ["ads_management", "ads_read", "pages_show_list"],
+    userName: "Sam Owner" as string | null,
     adAccounts: [account()] as MetaAdAccount[],
     pages: [page()] as MetaPage[],
     lastSpend: new Map<string, Date>(),
@@ -133,7 +134,7 @@ export function fakeMeta() {
       return { token: `token-for-${code}`, expiresAt: null };
     },
     async me() {
-      return { id: "meta-user-1", granted: state.granted, declined: [] };
+      return { id: "meta-user-1", name: state.userName, granted: state.granted, declined: [] };
     },
     async adAccounts() {
       if (state.assetsError) throw state.assetsError;
@@ -167,7 +168,7 @@ export function fakeMeta() {
 export function memoryBusinessStore(clock: () => Date) {
   const businesses = new Map<string, BusinessRecord>();
   const lookups = new Map<string, LookupRecord & { usage?: unknown; crawl?: unknown; costMicros?: number; error?: string | null }>();
-  const places = new Map<string, (PlaceRecord & { businessId: string; confirmed: boolean })[]>();
+  const places = new Map<string, (PlaceRecord & { businessId: string })[]>();
   const support: { userId: string; reason: string; contact: string }[] = [];
   const budgets = new Map<string, BudgetRecord>();
   let seq = 0;
@@ -205,7 +206,7 @@ export function memoryBusinessStore(clock: () => Date) {
       Object.assign(l, patch, patch.checks ? { checks: patch.checks.map((c) => ({ ...c })) } : {});
     },
     async listPlaces(businessId) {
-      return byBusiness(businessId).map(({ businessId: _b, confirmed: _c, ...p }) => ({ ...p }));
+      return byBusiness(businessId).map(({ businessId: _b, ...p }) => ({ ...p }));
     },
     async addPlaces(businessId, lookupId, list: Candidate[]) {
       const rows = list.map((p) => ({
@@ -220,14 +221,27 @@ export function memoryBusinessStore(clock: () => Date) {
         confidence: p.confidence,
         checked: p.checked ?? p.confidence !== "low",
         confirmed: false,
+        lookupId,
       }));
       byBusiness(businessId).push(...rows);
-      return rows.map(({ businessId: _b, confirmed: _c, ...p }) => ({ ...p }));
+      return rows.map(({ businessId: _b, ...p }) => ({ ...p }));
     },
     async setChecked(businessId, list) {
       for (const { id, checked } of list) {
         const p = byBusiness(businessId).find((x) => x.id === id);
         if (p) p.checked = checked;
+      }
+    },
+    async renameBusiness(userId, name) {
+      const b = businesses.get(userId);
+      if (b) b.name = name;
+    },
+    async setListed(businessId, ids, listed) {
+      for (const p of byBusiness(businessId)) {
+        if (ids.includes(p.id)) {
+          p.checked = listed;
+          p.confirmed = listed;
+        }
       }
     },
     async confirmPlaces(businessId) {

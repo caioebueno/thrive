@@ -18,9 +18,11 @@ export interface ConnectionRecord {
   metaUserId: string;
   accessTokenEnc: string;
   adAccountId: string | null;
+  adAccountName: string | null;
   /** ISO 4217 code of the chosen ad account; null until one is picked. */
   adAccountCurrency: string | null;
   pageId: string | null;
+  pageName: string | null;
 }
 
 export interface MeRecord extends UserRecord {
@@ -120,7 +122,15 @@ export function prismaStore(db: PrismaClient): AuthStore {
     async getConnection(userId) {
       return db.metaConnection.findUnique({
         where: { userId },
-        select: { metaUserId: true, accessTokenEnc: true, adAccountId: true, adAccountCurrency: true, pageId: true },
+        select: {
+          metaUserId: true,
+          accessTokenEnc: true,
+          adAccountId: true,
+          adAccountName: true,
+          adAccountCurrency: true,
+          pageId: true,
+          pageName: true,
+        },
       });
     },
 
