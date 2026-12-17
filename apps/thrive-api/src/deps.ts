@@ -6,7 +6,7 @@ import type { PageFetcher } from "./lib/safeFetch.js";
 import type { LookupQueue } from "./jobs/lookup.worker.js";
 import type { SetupQueue } from "./jobs/setup.worker.js";
 import type { SetupStore } from "./lib/setupStore.js";
-import type { TeamMember } from "./lib/access.js";
+import type { DeployEnv, TeamMember } from "./lib/access.js";
 import type { TeamStore } from "./lib/team.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
@@ -30,6 +30,8 @@ export interface AppDeps {
   setups: SetupQueue;
   /** Thrive staff who may sign in to /team, with their role. Empty: nobody can. */
   teamMembers: TeamMember[];
+  /** From DEPLOY_ENV. Decides whether the team admin may reset data. */
+  deployEnv: DeployEnv;
   /** Origin of the thrive-team app, e.g. https://team.thrive.com. */
   teamWebUrl: string;
   team: TeamStore;
