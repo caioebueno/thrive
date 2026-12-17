@@ -6,7 +6,7 @@ Monorepo for Thrive (pnpm workspaces + Turborepo).
 
 - `apps/thrive-api` — Fastify + Prisma API for the onboarding flow (auth, Facebook connect, business lookup, budget, setup).
 - `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001. Deployed on Vercel (project `thrive-web`, root `apps/thrive-web`) at https://thrive-web-alpha.vercel.app; pushes to `main` deploy to production, other branches get previews.
-- `apps/thrive-team` — Next.js app for Thrive staff: team sign-in, the list of companies and one company's stored data. Read-only. Runs on :3002 and forwards `/api/*` to thrive-api (`API_URL`), so its session cookie is first-party. thrive-api needs `TEAM_EMAILS` (who may sign in) and `TEAM_WEB_URL` (this app's address, used in sign-in links).
+- `apps/thrive-team` — Next.js app for Thrive staff: team sign-in, the list of companies and one company's stored data. Read-only. Runs on :3002 and forwards `/api/*` to thrive-api (`API_URL`), so its session cookie is first-party. thrive-api needs `TEAM_ADMIN_EMAIL` (the one staff email that may sign in) and `TEAM_WEB_URL` (this app's address, used in sign-in links).
 - `packages/` — shared packages (none yet).
 
 ## Getting started
@@ -21,6 +21,19 @@ pnpm --filter thrive-api exec prisma generate
 pnpm --filter thrive-api exec prisma migrate dev
 pnpm dev
 ```
+
+## API access
+
+thrive-api has two kinds of account, kept apart (see `apps/thrive-api/src/lib/access.ts`):
+
+| Account | Who | Signs in at | Session cookie | Can reach |
+| --- | --- | --- | --- | --- |
+| owner | A business owner on thrive-web | `/v1/auth/*` | `thrive_session` (user id, 30 days) | Their own data: `/v1/me`, `/v1/business`, `/v1/budget`, `/v1/setup`, `/v1/facebook` |
+| team | Thrive staff on thrive-team | `/v1/team/auth/*` | `thrive_team` (email, 12 hours) | `/v1/team/*` only, read-only; every company opened is logged |
+
+A team session never opens owner routes and an owner session never opens team routes. Both sign in by emailed link; a team link can't be used to make an owner account, and the other way round.
+
+Team members come from config, for now one admin: set `TEAM_ADMIN_EMAIL` on thrive-api. The member is checked on every request, so changing or clearing it signs the old address out at once. Each team route lists the roles it accepts (only `admin` today), so more roles or a members table can be added later without changing the routes.
 
 ## Scripts
 

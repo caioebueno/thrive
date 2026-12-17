@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
+import { findMember, type TeamRole } from "../lib/access.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
@@ -29,7 +30,7 @@ const ipLimit = {
 };
 
 /**
- * Thrive's team area: staff sign in with an emailed link (only addresses on TEAM_EMAILS get one)
+ * Thrive's team area: staff sign in with an emailed link (only team members, today the one TEAM_ADMIN_EMAIL, get one)
  * and see every company. Owners' sessions don't open it, and team links don't open owner accounts.
  */
 export const teamRoutes: FastifyPluginAsync = async (app) => {
@@ -37,7 +38,10 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
   // Team links and redirects go to the thrive-team app, which forwards /api/* here so the cookie is first-party.
   const teamUrl = () => app.deps.teamWebUrl;
   const now = () => app.deps.now?.() ?? new Date();
-  const allowed = () => app.deps.teamEmails;
+  const roster = () => app.deps.teamMembers;
+  // Roles each route accepts. Only admin exists today; a future read-only role would be added to the reads.
+  const READ: readonly TeamRole[] = ["admin"];
+  const isMember = (email: string) => findMember(roster(), email) !== null;
 
   // Same answer for every address, so the list of staff emails can't be probed.
   app.post("/team/auth/login", { config: ipLimit }, async (req, reply) => {
@@ -47,8 +51,8 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     const mailer = app.deps.mailer;
     if (!mailer) throw new ApiError(503, "not_configured", "Email isn't set up on the server yet.", undefined, { key: "RESEND_API_KEY" });
 
-    if (!allowed().includes(email)) {
-      req.log.warn({ team: "login_refused" }, "team sign-in asked for an address not on TEAM_EMAILS");
+    if (!isMember(email)) {
+      req.log.warn({ team: "login_refused" }, "team sign-in asked for an address that is not a team member");
       return reply.status(202).send({ sent: true });
     }
 
@@ -83,7 +87,7 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     if (!link || link.usedAt || link.expiresAt.getTime() <= t.getTime()) return reply.redirect(expired);
     if (!link.email.startsWith(TEAM_LINK_PREFIX)) return reply.redirect(expired);
     const email = link.email.slice(TEAM_LINK_PREFIX.length);
-    if (!allowed().includes(email)) return reply.redirect(`${teamUrl()}/login?error=not_allowed`);
+    if (!isMember(email)) return reply.redirect(`${teamUrl()}/login?error=not_allowed`);
 
     await store.useTeamLink(link.id, link.email, t);
     setTeamSession(reply, email);
@@ -96,10 +100,13 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(204).send();
   });
 
-  app.get("/team/me", async (req) => ({ email: requireTeam(req, allowed()) }));
+  app.get("/team/me", async (req) => {
+    const member = requireTeam(req, roster(), READ);
+    return { account_type: "team", email: member.email, role: member.role };
+  });
 
   app.get("/team/companies", async (req) => {
-    const email = requireTeam(req, allowed());
+    const { email } = requireTeam(req, roster(), READ);
     const parsed = CompaniesQuery.safeParse(req.query);
     if (!parsed.success) throw new ApiError(422, "invalid_query", "Check the search and sort.");
     const { q, sort, filter, page } = parsed.data;
@@ -119,7 +126,7 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get("/team/companies/:id", async (req) => {
-    const email = requireTeam(req, allowed());
+    const { email } = requireTeam(req, roster(), READ);
     const id = (req.params as { id: string }).id;
     const c = typeof id === "string" && id.length <= 64 ? await app.deps.team.getCompany(id) : null;
     if (!c) throw new ApiError(404, "not_found", "We couldn't find that company.");
