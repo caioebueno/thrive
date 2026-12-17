@@ -3,7 +3,7 @@ import { Resend } from "resend";
 export interface SignInEmail {
   to: string;
   link: string;
-  kind: "signup" | "login";
+  kind: "signup" | "login" | "team";
 }
 
 export interface SetupReadyEmail {
@@ -21,6 +21,7 @@ export interface Mailer {
 const COPY = {
   signup: { subject: "Finish creating your Thrive account", lead: "Use this link to finish creating your account." },
   login: { subject: "Your Thrive sign-in link", lead: "Use this link to sign in to Thrive." },
+  team: { subject: "Your Thrive team sign-in link", lead: "Use this link to sign in to Thrive’s team area." },
 };
 
 export function signInEmailContent({ link, kind }: SignInEmail): { subject: string; html: string; text: string } {
@@ -31,7 +32,7 @@ export function signInEmailContent({ link, kind }: SignInEmail): { subject: stri
 <div style="max-width:480px;margin:0 auto;padding:40px 24px">
 <p style="font-family:Georgia,serif;font-size:24px;line-height:32px;margin:0 0 24px">Thrive</p>
 <p style="font-size:16px;line-height:24px;margin:0 0 24px">${c.lead}</p>
-<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#2f7d4f;color:#ffffff;text-decoration:none;font-weight:500;font-size:16px;line-height:44px;padding:0 24px;border-radius:22px">${kind === "signup" ? "Finish creating my account" : "Sign in to Thrive"}</a></p>
+<p style="margin:0 0 24px"><a href="${link}" style="display:inline-block;background:#2f7d4f;color:#ffffff;text-decoration:none;font-weight:500;font-size:16px;line-height:44px;padding:0 24px;border-radius:22px">${kind === "signup" ? "Finish creating my account" : kind === "team" ? "Sign in to the team area" : "Sign in to Thrive"}</a></p>
 <p style="font-size:14px;line-height:20px;color:#6b6b6b;margin:0">${note}</p>
 </div></body></html>`;
   return { subject: c.subject, html, text };

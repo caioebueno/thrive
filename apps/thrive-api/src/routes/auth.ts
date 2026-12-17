@@ -4,6 +4,7 @@ import { randomToken, sha256 } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
 import { STEP_PATH } from "../lib/onboarding.js";
 import { clearSession, setSession } from "../lib/session.js";
+import { TEAM_LINK_PREFIX } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MIN_GAP_MS = 60 * 1000; // at most 1 link a minute per email
@@ -88,6 +89,8 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const link = await store.findLink(sha256(token));
     const t = now();
     if (!link || link.usedAt || link.expiresAt.getTime() <= t.getTime()) return reply.redirect(expired);
+    // Team sign-in links share the table; they never open or create an owner account.
+    if (link.email.startsWith(TEAM_LINK_PREFIX)) return reply.redirect(expired);
 
     const user = await store.consumeLink(link.id, link.email, t);
     setSession(reply, user.id);
