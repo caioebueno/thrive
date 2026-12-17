@@ -2,7 +2,7 @@ import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { randomToken, sha256 } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
-import { canResetData, findMember, type TeamRole } from "../lib/access.js";
+import { findMember, type TeamRole } from "../lib/access.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
@@ -41,7 +41,6 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
   const roster = () => app.deps.teamMembers;
   // Roles each route accepts. Only admin exists today; a future read-only role would be added to the reads.
   const READ: readonly TeamRole[] = ["admin"];
-  const ADMIN: readonly TeamRole[] = ["admin"];
   const isMember = (email: string) => findMember(roster(), email) !== null;
 
   // Same answer for every address, so the list of staff emails can't be probed.
@@ -103,28 +102,7 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
 
   app.get("/team/me", async (req) => {
     const member = requireTeam(req, roster(), READ);
-    const env = app.deps.deployEnv;
-    return {
-      account_type: "team",
-      email: member.email,
-      role: member.role,
-      environment: env,
-      can_reset_data: member.role === "admin" && canResetData(env),
-    };
-  });
-
-  /**
-   * Staging and local only: wipe every owner account so the onboarding can be tested again from scratch.
-   * On production the route answers 404 as if it didn't exist. The body must say {"confirm":"RESET"}.
-   */
-  app.post("/team/admin/reset-data", async (req) => {
-    const { email } = requireTeam(req, roster(), ADMIN);
-    if (!canResetData(app.deps.deployEnv)) throw new ApiError(404, "not_found", "Not found.");
-    const body = z.object({ confirm: z.literal("RESET") }).safeParse(req.body);
-    if (!body.success) throw new ApiError(422, "confirm_required", "Type RESET to confirm.", "confirm");
-    const { accounts } = await app.deps.team.resetData();
-    req.log.warn({ team: email, action: "data.reset", env: app.deps.deployEnv, accounts }, "team reset all data");
-    return { deleted_accounts: accounts };
+    return { account_type: "team", email: member.email, role: member.role };
   });
 
   app.get("/team/companies", async (req) => {

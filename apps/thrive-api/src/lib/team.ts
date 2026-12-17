@@ -116,20 +116,10 @@ export interface TeamStore {
   countCompanies(q: string | null): Promise<{ all: number; done: number }>;
   /** One owner account by user id, or null. */
   getCompany(userId: string): Promise<CompanyDetail | null>;
-  /**
-   * Deletes every owner account and everything under it (Meta connection, business, places, lookups, budget,
-   * setup, support requests) and every sign-in link. Only reachable off production; see canResetData.
-   */
-  resetData(): Promise<{ accounts: number }>;
 }
 
 export function prismaTeamStore(db: PrismaClient): TeamStore {
   return {
-    async resetData() {
-      // Every other table hangs off User with onDelete: Cascade; sign-in links may have no user, so they go first.
-      const [, users] = await db.$transaction([db.magicLink.deleteMany({}), db.user.deleteMany({})]);
-      return { accounts: users.count };
-    },
     async listCompanies({ q, sort, filter, skip, take }) {
       const where = {
         ...search(q),

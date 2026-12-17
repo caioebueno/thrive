@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { dateTime, money, plural, STEP, usd } from "@/lib/format";
 import type { CompanyDetail, Place, Run } from "@/lib/types";
-import { useTeam } from "@/lib/useTeam";
+import { useTeamEmail } from "@/lib/useTeam";
 import { AlertCircle, ChevronLeft, ExternalLink, Inbox } from "./icons";
 import { TopBar } from "./TopBar";
 import s from "./team.module.css";
@@ -22,8 +22,7 @@ const SECTIONS = [
 /** One company: what we have stored about it. Read-only. */
 export function CompanyScreen({ id }: { id: string }) {
   const router = useRouter();
-  const me = useTeam();
-  const email = me?.email ?? null;
+  const email = useTeamEmail();
   const [c, setC] = useState<CompanyDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +39,7 @@ export function CompanyScreen({ id }: { id: string }) {
 
   return (
     <div className={s.page}>
-      <TopBar email={email} environment={me?.environment} />
+      <TopBar email={email} />
       <main className={s.main}>
         <Link href="/companies" className={s.back}>
           <ChevronLeft />

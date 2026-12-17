@@ -39,7 +39,7 @@ describe("team sign-in", () => {
     const cookie = cookieFrom(verify.headers["set-cookie"]);
     expect(cookie).toMatch(/^thrive_team=/);
     const me = await t.app.inject({ method: "GET", url: "/v1/team/me", headers: { cookie } });
-    expect(me.json()).toEqual({ account_type: "team", email: TEAM_EMAIL, role: "admin", environment: "staging", can_reset_data: true });
+    expect(me.json()).toEqual({ account_type: "team", email: TEAM_EMAIL, role: "admin" });
     // No owner account is made for staff.
     expect(t.mem.users.size).toBe(0);
   });
@@ -172,53 +172,5 @@ describe("team roster from config", () => {
     const base = { DATABASE_URL: "postgresql://x/db", REDIS_URL: "redis://x", SESSION_SECRET: "s".repeat(32), TOKEN_ENC_KEY: "a".repeat(64), APP_URL: "http://api.test", WEB_URL: "http://web.test" } as NodeJS.ProcessEnv;
     expect(loadEnv({ ...base, TEAM_ADMIN_EMAIL: "" }).TEAM_ADMIN_EMAIL).toBeUndefined();
     expect(loadEnv({ ...base, TEAM_ADMIN_EMAIL: "Admin@Thrive.com" }).TEAM_ADMIN_EMAIL).toBe("admin@thrive.com");
-  });
-});
-
-describe("POST /v1/team/admin/reset-data", () => {
-  it("wipes every owner account on staging, and the admin stays signed in", async () => {
-    await owner("a@kitchen.com", "Thrive Kitchen");
-    await owner("b@new.com", null);
-    const cookie = await teamCookie();
-    const me = await t.app.inject({ method: "GET", url: "/v1/team/me", headers: { cookie } });
-    expect(me.json()).toMatchObject({ environment: "staging", can_reset_data: true });
-
-    const res = await t.app.inject({ method: "POST", url: "/v1/team/admin/reset-data", headers: { cookie }, payload: { confirm: "RESET" } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ deleted_accounts: 2 });
-    const list = await t.app.inject({ method: "GET", url: "/v1/team/companies", headers: { cookie } });
-    expect(list.json().companies).toEqual([]);
-  });
-
-  it("needs the typed confirmation", async () => {
-    await owner("a@kitchen.com", "Thrive Kitchen");
-    const cookie = await teamCookie();
-    const res = await t.app.inject({ method: "POST", url: "/v1/team/admin/reset-data", headers: { cookie }, payload: {} });
-    expect(res.statusCode).toBe(422);
-    expect(t.mem.users.size).toBe(1);
-  });
-
-  it("doesn't exist on production", async () => {
-    await owner("a@kitchen.com", "Thrive Kitchen");
-    const cookie = await teamCookie();
-    t.app.deps.deployEnv = "production";
-    const me = await t.app.inject({ method: "GET", url: "/v1/team/me", headers: { cookie } });
-    expect(me.json()).toMatchObject({ environment: "production", can_reset_data: false });
-    const res = await t.app.inject({ method: "POST", url: "/v1/team/admin/reset-data", headers: { cookie }, payload: { confirm: "RESET" } });
-    expect(res.statusCode).toBe(404);
-    expect(t.mem.users.size).toBe(1);
-  });
-
-  it("refuses without a team session, even an owner's", async () => {
-    const { cookie } = await owner("a@kitchen.com", "Thrive Kitchen");
-    const res = await t.app.inject({ method: "POST", url: "/v1/team/admin/reset-data", headers: { cookie }, payload: { confirm: "RESET" } });
-    expect(res.statusCode).toBe(401);
-    expect(t.mem.users.size).toBe(1);
-  });
-
-  it("defaults to production when DEPLOY_ENV isn't set", async () => {
-    const { loadEnv } = await import("../src/env.js");
-    const base = { DATABASE_URL: "postgresql://x/db", REDIS_URL: "redis://x", SESSION_SECRET: "s".repeat(32), TOKEN_ENC_KEY: "a".repeat(64), APP_URL: "http://api.test", WEB_URL: "http://web.test" } as NodeJS.ProcessEnv;
-    expect(loadEnv(base).DEPLOY_ENV).toBe("production");
   });
 });

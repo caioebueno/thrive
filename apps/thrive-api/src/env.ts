@@ -30,11 +30,6 @@ const EnvSchema = z.object({
   SETUP_CREATE_PAUSED_CAMPAIGN: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   /** Where the thrive-team app is served; team sign-in links and redirects go here. */
   TEAM_WEB_URL: z.string().url().default("http://localhost:3002"),
-  /**
-   * Which deployment this is. Only "staging" and "local" let the team admin wipe the database from thrive-team
-   * (Reset data). Defaults to "production", so a deployment that doesn't set it can never be wiped.
-   */
-  DEPLOY_ENV: z.enum(["local", "staging", "production"]).default("production"),
   /** The one Thrive staff email that may sign in to thrive-team, as admin. Unset: nobody can. See lib/access.ts. */
   TEAM_ADMIN_EMAIL: z.preprocess(
     (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
