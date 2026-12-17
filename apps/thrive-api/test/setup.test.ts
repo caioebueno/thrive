@@ -55,6 +55,8 @@ describe("setting up", () => {
     await t.idle();
     expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "ready", error: null });
     expect(t.mem.users.get(userId)!.step).toBe("ready");
+    // Then the owner's Meta history is read in the background.
+    expect(t.metaReadIds).toHaveLength(1);
     expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("ready");
     expect(t.readyEmails).toEqual([
       { to: "owner@business.com", businessName: "Thrive Kitchen", link: "https://web.test/journal" },

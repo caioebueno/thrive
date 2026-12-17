@@ -37,6 +37,8 @@ export interface SetupDeps {
   createPausedCampaign: boolean;
   now?: () => Date;
   log?: FastifyBaseLogger;
+  /** Starts reading the owner's Meta history once setup is ready. Not set: no read. */
+  readMeta?: (userId: string) => Promise<void>;
 }
 
 /** Why setup stopped. The screen shows a message for each; all can be tried again. */
@@ -104,6 +106,8 @@ export async function runSetup(deps: SetupDeps, job: SetupJob): Promise<void> {
     await deps.setup.update(setup.id, { status: "ready", steps, finishedAt: now(), error: null });
     if ((await deps.auth.getStep(setup.userId)) === "setting_up") await deps.auth.setStep(setup.userId, "ready");
     await sendReadyEmail(deps, setup.userId, setup.id, steps, now);
+    // Past ads and pixels, in the background. A failure to start it doesn't touch setup.
+    await deps.readMeta?.(setup.userId).catch((err) => deps.log?.warn({ err, setupId: setup.id }, "meta read did not start"));
   } catch (err) {
     const failure =
       err instanceof SetupFailure

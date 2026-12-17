@@ -57,21 +57,28 @@ async function main(): Promise<void> {
   const { prismaBusinessStore } = await import("./lib/businessStore.js");
   const { safeFetcher } = await import("./lib/safeFetch.js");
   const { claudeSearcher } = await import("./lib/placeSearch.js");
-  const { startLookupWorker, startSetupWorker } = await import("./jobs/queue.js");
+  const { startLookupWorker, startSetupWorker, startMetaReadWorker } = await import("./jobs/queue.js");
+  const { prismaGatherStore } = await import("./lib/gather.js");
+  const { claudeFactReader } = await import("./lib/factReader.js");
+  const { startMetaRead } = await import("./jobs/metaRead.worker.js");
   const { prismaSetupStore } = await import("./lib/setupStore.js");
   const { prismaTeamStore } = await import("./lib/team.js");
   const e = env();
   const db = new PrismaClient();
   const business = prismaBusinessStore(db);
   const fetchPage = safeFetcher();
+  const gather = prismaGatherStore(db);
   let searcher = null;
+  let reader = null;
   if (e.ANTHROPIC_API_KEY) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    searcher = claudeSearcher(new Anthropic({ apiKey: e.ANTHROPIC_API_KEY }));
+    const anthropic = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
+    searcher = claudeSearcher(anthropic);
+    reader = claudeFactReader(anthropic);
   }
   const { DEFAULT_LIMITS } = await import("./lib/crawl.js");
   const limits = { ...DEFAULT_LIMITS, costCapMicros: Math.round(e.LOOKUP_COST_CAP_USD * 1e6) };
-  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher, limits });
+  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher, limits, gather, reader });
   const store = prismaStore(db);
   const mailer = e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null;
   const metaClient =
@@ -80,6 +87,7 @@ async function main(): Promise<void> {
       : null;
   const webUrl = e.WEB_URL.replace(/\/$/, "");
   const setup = prismaSetupStore(db);
+  const metaReads = startMetaReadWorker(e.REDIS_URL, { gather, auth: store, business, meta: metaClient, tokenKey: e.TOKEN_ENC_KEY });
   const setups = startSetupWorker(e.REDIS_URL, {
     setup,
     auth: store,
@@ -89,6 +97,10 @@ async function main(): Promise<void> {
     mailer,
     webUrl,
     createPausedCampaign: e.SETUP_CREATE_PAUSED_CAMPAIGN,
+    readMeta: async (userId) => {
+      const b = await business.getBusiness(userId);
+      if (b) await startMetaRead(gather, metaReads, b.id, "setup");
+    },
   });
   const app = await buildServer({
     sessionSecret: e.SESSION_SECRET,
@@ -103,6 +115,8 @@ async function main(): Promise<void> {
       deployEnv: e.DEPLOY_ENV,
       teamWebUrl: e.TEAM_WEB_URL.replace(/\/$/, ""),
       team: prismaTeamStore(db),
+      gather,
+      metaReads,
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,
@@ -120,9 +134,11 @@ async function main(): Promise<void> {
   });
   lookups.attachLogger(app.log);
   setups.attachLogger(app.log);
+  metaReads.attachLogger(app.log);
   app.addHook("onClose", async () => {
     await lookups.close();
     await setups.close();
+    await metaReads.close();
     await db.$disconnect();
   });
   await app.listen({ port: e.PORT, host: "0.0.0.0" });

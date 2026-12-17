@@ -88,9 +88,14 @@ export interface CompanyRun {
   searches: number | null;
   stoppedBy: string | null;
   error: string | null;
+  /** Facts and assets the run's facts step saved. */
+  factsFound: number | null;
+  assetsFound: number | null;
 }
 
 export interface CompanyDetail extends CompanyRow {
+  /** When the owner last changed their business answers. */
+  businessUpdatedAt: Date | null;
   phone: string | null;
   presence: string | null;
   userNotes: string | null;
@@ -99,13 +104,18 @@ export interface CompanyDetail extends CompanyRow {
 }
 
 /** Reads pages and searches out of a lookup's stored crawl and usage, without its steps. */
-export function runCounts(crawl: unknown, usage: unknown): { pagesRead: number | null; searches: number | null; stoppedBy: string | null } {
-  const c = (crawl && typeof crawl === "object" ? crawl : {}) as { pages_read?: unknown; stopped_by?: unknown };
+export function runCounts(
+  crawl: unknown,
+  usage: unknown,
+): { pagesRead: number | null; searches: number | null; stoppedBy: string | null; factsFound: number | null; assetsFound: number | null } {
+  const c = (crawl && typeof crawl === "object" ? crawl : {}) as { pages_read?: unknown; stopped_by?: unknown; facts?: unknown; assets?: unknown };
   const u = (usage && typeof usage === "object" ? usage : {}) as { web_search_requests?: unknown };
   return {
     pagesRead: typeof c.pages_read === "number" ? c.pages_read : null,
     searches: typeof u.web_search_requests === "number" ? u.web_search_requests : null,
     stoppedBy: typeof c.stopped_by === "string" ? c.stopped_by : null,
+    factsFound: typeof c.facts === "number" ? c.facts : null,
+    assetsFound: typeof c.assets === "number" ? c.assets : null,
   };
 }
 
@@ -170,6 +180,7 @@ export function prismaTeamStore(db: PrismaClient): TeamStore {
               phone: true,
               presence: true,
               userNotes: true,
+              updatedAt: true,
               places: {
                 orderBy: { createdAt: "asc" },
                 select: { id: true, kind: true, name: true, label: true, url: true, phone: true, source: true, confidence: true, confirmed: true },
@@ -192,6 +203,7 @@ export function prismaTeamStore(db: PrismaClient): TeamStore {
         : [];
       return {
         ...toRow(u),
+        businessUpdatedAt: u.business?.updatedAt ?? null,
         phone: u.business?.phone ?? null,
         presence: u.business?.presence ?? null,
         userNotes: u.business?.userNotes ?? null,
