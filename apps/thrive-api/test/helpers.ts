@@ -379,6 +379,13 @@ export function memoryTeamStore(
   biz: ReturnType<typeof memoryBusinessStore>,
   clock: () => Date,
 ): TeamStore {
+  const clearAll = (o: object) => Object.values(o).forEach((v) => v instanceof Map && v.clear());
+  const resetData = async () => {
+    const accounts = mem.users.size;
+    clearAll(mem);
+    clearAll(biz);
+    return { accounts };
+  };
   const row = (u: MeRecord): CompanyRow => {
     const b = biz.businesses.get(u.id) ?? null;
     const c = mem.connections.get(u.id);
@@ -407,6 +414,7 @@ export function memoryTeamStore(
     return needle ? rows.filter((r) => r.ownerEmail.includes(needle) || (r.name ?? "").toLowerCase().includes(needle)) : rows;
   };
   return {
+    resetData,
     async listCompanies({ q, sort, filter, skip, take }) {
       const hit = matching(q).filter((r) => (filter === "done" ? r.step === "ready" : filter === "setup" ? r.step !== "ready" : true));
       if (sort === "name") hit.sort((a, b) => (a.name ?? "\uffff").localeCompare(b.name ?? "\uffff"));
@@ -492,6 +500,7 @@ export async function testApp(
       setup: setup.store,
       setups: setupQueue,
       teamMembers: [{ email: TEAM_EMAIL, role: "admin" }],
+      deployEnv: "staging",
       teamWebUrl: "http://team.test",
       team: memoryTeamStore(mem, biz, clock),
       ...depOverrides,

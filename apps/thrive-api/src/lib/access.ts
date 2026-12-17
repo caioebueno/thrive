@@ -29,6 +29,13 @@ export function teamRoster(adminEmail: string | undefined): TeamMember[] {
   return adminEmail ? [{ email: adminEmail.trim().toLowerCase(), role: "admin" }] : [];
 }
 
+export type DeployEnv = "local" | "staging" | "production";
+
+/** Reset data (wipe every owner account) exists only off production. */
+export function canResetData(env: DeployEnv): boolean {
+  return env === "staging" || env === "local";
+}
+
 export function findMember(roster: TeamMember[], email: string): TeamMember | null {
   const e = email.trim().toLowerCase();
   return roster.find((m) => m.email === e) ?? null;

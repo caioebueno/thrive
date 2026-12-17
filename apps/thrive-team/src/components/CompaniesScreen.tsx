@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { money, plural, shortDate, STEP } from "@/lib/format";
 import type { Company, CompanyList } from "@/lib/types";
-import { useTeamEmail } from "@/lib/useTeam";
+import { useTeam } from "@/lib/useTeam";
 import { AlertCircle, Spinner } from "./icons";
+import { ResetData } from "./ResetData";
 import { TopBar } from "./TopBar";
 import s from "./team.module.css";
 
@@ -19,7 +20,8 @@ const LOOKUP: Record<string, string> = { queued: "Queued", running: "Running…"
 /** Every owner account, for Thrive staff. Read-only; a row opens the company. */
 export function CompaniesScreen() {
   const router = useRouter();
-  const email = useTeamEmail();
+  const me = useTeam();
+  const email = me?.email ?? null;
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
   const [pages, setPages] = useState(1);
@@ -28,6 +30,8 @@ export function CompaniesScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [resetNote, setResetNote] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!email) return;
@@ -51,7 +55,7 @@ export function CompaniesScreen() {
     return () => {
       live = false;
     };
-  }, [email, filter, sort, pages, router]);
+  }, [email, filter, sort, pages, router, reload]);
 
   if (!email) return null;
 
@@ -63,12 +67,30 @@ export function CompaniesScreen() {
 
   return (
     <div className={s.page}>
-      <TopBar email={email} />
+      <TopBar email={email} environment={me?.environment} />
       <main className={`${s.main} ${s.listPage}`}>
-        <div className={s.pageHead}>
-          <h1 className={`serif ${s.pageTitle}`}>Companies</h1>
-          <p className={s.pageLead}>Every business on Thrive and what we know about it.</p>
+        <div className={`${s.pageHead} ${s.pageHeadRow}`}>
+          <div>
+            <h1 className={`serif ${s.pageTitle}`}>Companies</h1>
+            <p className={s.pageLead}>Every business on Thrive and what we know about it.</p>
+          </div>
+          {me?.can_reset_data && (
+            <ResetData
+              environment={me.environment}
+              onDone={(n) => {
+                setResetNote(`Data cleared. ${n === 1 ? "1 account" : `${n} accounts`} deleted.`);
+                setRows([]);
+                setPages(1);
+                setReload((r) => r + 1);
+              }}
+            />
+          )}
         </div>
+        {resetNote && (
+          <p className={s.doneNote} role="status">
+            {resetNote}
+          </p>
+        )}
 
         <div className={s.listTools}>
           <div className={s.chips} role="group" aria-label="Show">

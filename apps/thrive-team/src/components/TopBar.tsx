@@ -7,7 +7,7 @@ import { Logo } from "./Logo";
 import s from "./team.module.css";
 
 /** Logo and TEAM on the left; when signed in, the staff email and Log out on the right. Same colour as the page. */
-export function TopBar({ email }: { email?: string | null }) {
+export function TopBar({ email, environment }: { email?: string | null; environment?: string }) {
   const router = useRouter();
   const logOut = async () => {
     await api("/v1/team/auth/logout", { method: "POST" });
@@ -19,6 +19,11 @@ export function TopBar({ email }: { email?: string | null }) {
         <Logo height={24} />
         <span className={s.badge}>Team</span>
       </Link>
+      {environment && environment !== "production" && (
+        <span className={s.envPill} title="This isn't the live database">
+          {environment === "local" ? "Local" : "Staging"}
+        </span>
+      )}
       {email && (
         <div className={s.who}>
           <span className={s.email}>{email}</span>
