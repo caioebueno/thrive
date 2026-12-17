@@ -8,6 +8,8 @@ import type { SetupQueue } from "./jobs/setup.worker.js";
 import type { SetupStore } from "./lib/setupStore.js";
 import type { DeployEnv, TeamMember } from "./lib/access.js";
 import type { TeamStore } from "./lib/team.js";
+import type { GatherStore } from "./lib/gather.js";
+import type { MetaReadQueue } from "./jobs/metaRead.worker.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -35,6 +37,10 @@ export interface AppDeps {
   /** Origin of the thrive-team app, e.g. https://team.thrive.com. */
   teamWebUrl: string;
   team: TeamStore;
+  /** Facts, assets, past ads and Meta reads. */
+  gather: GatherStore;
+  /** Runs Meta reads (BullMQ in production). */
+  metaReads: MetaReadQueue;
   now?: () => Date;
 }
 

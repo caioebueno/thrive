@@ -12,6 +12,11 @@ import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSe
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
 import { inlineQueue } from "../src/jobs/lookup.worker.js";
 import { runCounts, type CompanyRow, type TeamStore } from "../src/lib/team.js";
+import type { AssetRecord, GatherStore, MetaReadRecord, PastAdRow } from "../src/lib/gather.js";
+import type { FactInput, FactRecord } from "../src/lib/facts.js";
+import type { FactReader, FactReaderInput } from "../src/lib/factReader.js";
+import type { MetaAdDetail, MetaAdMonth, MetaPixel } from "../src/lib/meta.js";
+import { inlineMetaReadQueue, startMetaRead } from "../src/jobs/metaRead.worker.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -126,6 +131,15 @@ export function fakeMeta() {
     /** Campaigns setup made: [adAccountId, name] */
     campaigns: [] as { adAccountId: string; name: string }[],
     campaignError: null as Error | null,
+    /** Ad-month rows by ad account; every window gets the rows whose month falls in it. */
+    adMonths: new Map<string, MetaAdMonth[]>(),
+    /** Errors adMonths throws, by ad account. */
+    adMonthsError: new Map<string, Error>(),
+    adDetails: new Map<string, MetaAdDetail>(),
+    pixels: [] as MetaPixel[],
+    pixelEvents: [] as string[],
+    /** Every Graph read of insights: [adAccountId, since, until] */
+    insightCalls: [] as [string, string, string][],
   };
   const client: MetaClient = {
     async exchangeCode(code, redirectUri) {
@@ -154,6 +168,21 @@ export function fakeMeta() {
     },
     async revoke(token) {
       state.revoked.push(token);
+    },
+    async adMonths(_t, adAccountId, since, until) {
+      state.insightCalls.push([adAccountId, since, until]);
+      const err = state.adMonthsError.get(adAccountId);
+      if (err) throw err;
+      return (state.adMonths.get(adAccountId) ?? []).filter((m) => m.dateStart >= since && m.dateStart <= until);
+    },
+    async adDetails(_t, ids) {
+      return new Map(ids.filter((id) => state.adDetails.has(id)).map((id) => [id, state.adDetails.get(id)!]));
+    },
+    async pixels() {
+      return state.pixels;
+    },
+    async pixelEvents() {
+      return state.pixelEvents;
     },
     async createPausedCampaign(_t, adAccountId, name) {
       if (state.campaignError) throw state.campaignError;
@@ -378,12 +407,14 @@ export function memoryTeamStore(
   mem: ReturnType<typeof memoryStore>,
   biz: ReturnType<typeof memoryBusinessStore>,
   clock: () => Date,
+  gather?: ReturnType<typeof memoryGatherStore>,
 ): TeamStore {
   const clearAll = (o: object) => Object.values(o).forEach((v) => v instanceof Map && v.clear());
   const resetData = async () => {
     const accounts = mem.users.size;
     clearAll(mem);
     clearAll(biz);
+    if (gather) clearAll(gather);
     return { accounts };
   };
   const row = (u: MeRecord): CompanyRow => {
@@ -432,6 +463,7 @@ export function memoryTeamStore(
       const runs = b ? [...biz.lookups.values()].filter((l) => l.businessId === b.id).reverse() : [];
       return {
         ...row(u),
+        businessUpdatedAt: biz.businesses.get(userId) ? clock() : null,
         phone: null,
         presence: b?.presence ?? null,
         userNotes: null,
@@ -454,6 +486,96 @@ export function memoryTeamStore(
   };
 }
 
+/** In-memory GatherStore with the Prisma one's rules. */
+export function memoryGatherStore(biz: ReturnType<typeof memoryBusinessStore>, clock: () => Date) {
+  const facts = new Map<string, FactRecord & { businessId: string }>();
+  const assets = new Map<string, AssetRecord & { businessId: string }>();
+  const reads = new Map<string, Omit<MetaReadRecord, "userId">>();
+  const pastAds = new Map<string, PastAdRow[]>();
+  let seq = 0;
+  const userOf = (businessId: string) => [...biz.businesses.values()].find((b) => b.id === businessId)?.userId ?? "";
+  const withUser = (r: Omit<MetaReadRecord, "userId">): MetaReadRecord => ({ ...r, userId: userOf(r.businessId) });
+  const store: GatherStore = {
+    async saveFacts(businessId, source, run, list: FactInput[]) {
+      const keys = new Set(list.map((f) => f.key));
+      for (const f of facts.values()) if (f.businessId === businessId && f.source === source && keys.has(f.key) && !f.replacedAt) f.replacedAt = clock();
+      for (const f of list) {
+        const id = `fact${++seq}`;
+        facts.set(id, {
+          id, businessId, source, key: f.key, value: f.value, confidence: f.confidence, sourceUrl: f.sourceUrl ?? null, evidence: f.evidence ?? null,
+          lookupId: run.lookupId ?? null, metaReadId: run.metaReadId ?? null, observedAt: clock(), replacedAt: null,
+        });
+      }
+      return list.length;
+    },
+    async listFacts(businessId) {
+      return [...facts.values()].filter((f) => f.businessId === businessId).map(({ businessId: _b, ...f }) => f);
+    },
+    async addAssets(businessId, source, _run, list) {
+      let n = 0;
+      for (const a of list) {
+        if ([...assets.values()].some((x) => x.businessId === businessId && x.url === a.url)) continue;
+        const id = `asset${++seq}`;
+        assets.set(id, { id, businessId, source, kind: a.kind, url: a.url, pageUrl: a.pageUrl ?? null, description: a.description ?? null, createdAt: clock() });
+        n++;
+      }
+      return n;
+    },
+    async listAssets(businessId) {
+      return [...assets.values()].filter((a) => a.businessId === businessId).map(({ businessId: _b, ...a }) => a);
+    },
+    async createMetaRead(businessId, trigger) {
+      const r = {
+        id: `read${++seq}`, businessId, status: "queued" as const, trigger, adAccounts: null, ads: null, monthRows: null,
+        stoppedBy: null, error: null, startedAt: null, finishedAt: null, createdAt: clock(),
+      };
+      reads.set(r.id, r);
+      return withUser(r);
+    },
+    async getMetaRead(id) {
+      const r = reads.get(id);
+      return r ? withUser(r) : null;
+    },
+    async latestMetaRead(businessId) {
+      const r = [...reads.values()].filter((x) => x.businessId === businessId).at(-1);
+      return r ? withUser(r) : null;
+    },
+    async listMetaReads(businessId, take) {
+      return [...reads.values()].filter((x) => x.businessId === businessId).reverse().slice(0, take).map(withUser);
+    },
+    async updateMetaRead(id, patch) {
+      const r = reads.get(id);
+      if (r) Object.assign(r, patch);
+    },
+    async replacePastAds(businessId, _id, rows) {
+      pastAds.set(businessId, rows.map((r) => ({ ...r })));
+    },
+    async listPastAds(businessId) {
+      return [...(pastAds.get(businessId) ?? [])].sort((a, b) => b.month.getTime() - a.month.getTime());
+    },
+  };
+  return { store, facts, assets, reads, pastAds };
+}
+
+/** Fact reader that returns what the test sets, and records the pages it was given. */
+export function fakeFactReader() {
+  const state = { facts: [] as FactInput[], inputs: [] as FactReaderInput[], costMicros: 50_000, error: null as Error | null };
+  const reader: FactReader = {
+    async read(input) {
+      state.inputs.push(input);
+      if (state.error) throw state.error;
+      return {
+        facts: state.facts,
+        usage: {
+          model: "claude-opus-5-5", input_tokens: state.costMicros / 4, output_tokens: 0, cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0, web_search_requests: 0, rounds: 1, refused: false, fallback_used: false,
+        },
+      };
+    },
+  };
+  return { reader, state };
+}
+
 export const TEAM_EMAIL = "staff@thrive.com";
 
 export async function testApp(
@@ -469,6 +591,9 @@ export async function testApp(
   const search = fakeSearcher();
   const { searcher: searcherOverride, createPausedCampaign = false, ...depOverrides } = overrides;
   const setup = memorySetupStore();
+  const gather = memoryGatherStore(biz, clock);
+  const facts = fakeFactReader();
+  const metaReads = inlineMetaReadQueue({ gather: gather.store, auth: mem.store, business: biz.store, meta: meta.client, tokenKey: TOKEN_KEY, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
     auth: mem.store,
@@ -479,11 +604,17 @@ export async function testApp(
     webUrl: WEB,
     createPausedCampaign,
     now: clock,
+    readMeta: async (userId) => {
+      const b = await biz.store.getBusiness(userId);
+      if (b) await startMetaRead(gather.store, metaReads, b.id, "setup");
+    },
   }, { held: true });
   const queue = inlineQueue({
     store: overrides.business ?? biz.store,
     fetchPage: overrides.fetchPage ?? web.fetchPage,
     searcher: searcherOverride === undefined ? search.searcher : searcherOverride,
+    gather: gather.store,
+    reader: facts.reader,
   });
   const app = await buildServer({
     sessionSecret: SECRET,
@@ -502,7 +633,9 @@ export async function testApp(
       teamMembers: [{ email: TEAM_EMAIL, role: "admin" }],
       deployEnv: "staging",
       teamWebUrl: "http://team.test",
-      team: memoryTeamStore(mem, biz, clock),
+      team: memoryTeamStore(mem, biz, clock, gather),
+      gather: gather.store,
+      metaReads,
       ...depOverrides,
     },
   });
@@ -516,8 +649,12 @@ export async function testApp(
     idle: async () => {
       await queue.idle();
       await setupQueue.idle();
+      await metaReads.idle();
     },
     setup: setup.rows,
+    gather,
+    factReader: facts.state,
+    metaReadIds: metaReads.ids,
     setupJobs: setupQueue.jobs,
     sent: mail.sent,
     readyEmails: mail.ready,

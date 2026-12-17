@@ -3,6 +3,10 @@ import { z } from "zod";
 import { randomToken, sha256 } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
 import { canResetData, findMember, type TeamRole } from "../lib/access.js";
+import { buildProfile, ownerFacts, type FactRecord } from "../lib/facts.js";
+import type { AssetRecord, MetaReadRecord, PastAdRow } from "../lib/gather.js";
+import { startMetaRead } from "../jobs/metaRead.worker.js";
+import { startBusinessLookup } from "./business.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
@@ -147,13 +151,44 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  app.get("/team/companies/:id", async (req) => {
-    const { email } = requireTeam(req, roster(), READ);
+  const company = async (req: FastifyRequest) => {
     const id = (req.params as { id: string }).id;
     const c = typeof id === "string" && id.length <= 64 ? await app.deps.team.getCompany(id) : null;
     if (!c) throw new ApiError(404, "not_found", "We couldn't find that company.");
-    req.log.info({ team: email, action: "company.view", userId: id }, "team opened a company");
-    return detailJson(c);
+    return c;
+  };
+
+  app.get("/team/companies/:id", async (req) => {
+    const { email } = requireTeam(req, roster(), READ);
+    const c = await company(req);
+    req.log.info({ team: email, action: "company.view", userId: c.userId }, "team opened a company");
+    const g = app.deps.gather;
+    const [facts, assets, pastAds, reads] = c.businessId
+      ? await Promise.all([g.listFacts(c.businessId), g.listAssets(c.businessId), g.listPastAds(c.businessId), g.listMetaReads(c.businessId, 50)])
+      : [[], [], [], []];
+    return detailJson(c, { facts, assets, pastAds, reads });
+  });
+
+  /** Crawl again: a new lookup of the business, with the owner's daily limit. Admin only. */
+  app.post("/team/companies/:id/crawl", async (req, reply) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    const b = await app.deps.business.getBusiness(c.userId);
+    if (!b) throw new ApiError(409, "no_business", "This owner hasn’t told us about a business yet.");
+    const lookupId = await startBusinessLookup(app, b, null);
+    req.log.info({ team: email, action: "company.crawl", userId: c.userId, lookupId }, "team started a crawl");
+    return reply.status(202).send({ lookup_id: lookupId });
+  });
+
+  /** Read Meta again: every ad account's history and the pixels, read only. Admin only. */
+  app.post("/team/companies/:id/read-meta", async (req, reply) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    if (!c.businessId) throw new ApiError(409, "no_business", "This owner hasn’t told us about a business yet.");
+    if (!(await app.deps.store.getConnection(c.userId))) throw new ApiError(409, "not_connected", "This owner hasn’t connected Facebook.");
+    const id = await startMetaRead(app.deps.gather, app.deps.metaReads, c.businessId, "team");
+    req.log.info({ team: email, action: "company.read_meta", userId: c.userId, metaReadId: id }, "team started a Meta read");
+    return reply.status(202).send({ meta_read_id: id });
   });
 };
 
@@ -173,32 +208,136 @@ function rowJson(r: CompanyRow) {
   };
 }
 
-function detailJson(c: CompanyDetail) {
+interface Gathered {
+  facts: FactRecord[];
+  assets: AssetRecord[];
+  pastAds: PastAdRow[];
+  reads: MetaReadRecord[];
+}
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+const month = (d: Date) => d.toISOString().slice(0, 7);
+
+/** Past-ad month rows added up per ad: what it showed, when it ran and what it got. Newest first. */
+export function pastAdsJson(rows: PastAdRow[]) {
+  const byAd = new Map<string, PastAdRow[]>();
+  for (const r of rows) (byAd.get(r.adId) ?? byAd.set(r.adId, []).get(r.adId)!).push(r);
+  const ads = [...byAd.values()].map((months) => {
+    const first = months[0]!;
+    const sorted = months.map((m) => m.month).sort((a, b) => a.getTime() - b.getTime());
+    const total = (k: "spendCents" | "impressions" | "clicks" | "sales" | "signUps" | "calls" | "messages") => months.reduce((t, m) => t + m[k], 0);
+    return {
+      ad_id: first.adId,
+      ad_name: first.adName,
+      ad_account_id: first.adAccountId,
+      ad_account_name: first.adAccountName,
+      campaign_name: first.campaignName,
+      adset_name: first.adsetName,
+      objective: first.objective,
+      status: first.status,
+      title: first.creativeTitle,
+      body: first.creativeBody,
+      link_url: first.creativeLinkUrl,
+      thumbnail_url: first.thumbnailUrl,
+      first_month: month(sorted[0]!),
+      last_month: month(sorted.at(-1)!),
+      months: months.length,
+      currency: first.currency,
+      spend_cents: total("spendCents"),
+      impressions: total("impressions"),
+      clicks: total("clicks"),
+      results: { sales: total("sales"), sign_ups: total("signUps"), calls: total("calls"), messages: total("messages") },
+    };
+  });
+  return ads.sort((a, b) => b.last_month.localeCompare(a.last_month) || b.spend_cents - a.spend_cents);
+}
+
+function detailJson(c: CompanyDetail, g: Gathered) {
+  const owner = c.businessId
+    ? ownerFacts({
+        name: c.name ?? "",
+        presence: c.presence,
+        phone: c.phone,
+        userNotes: c.userNotes,
+        weeklyBudget:
+          c.weeklyBudgetCents != null
+            ? `${new Intl.NumberFormat("en-US", { style: "currency", currency: c.currency ?? "USD" }).format(c.weeklyBudgetCents / 100)} a week`
+            : null,
+        updatedAt: c.businessUpdatedAt ?? c.signedUpAt,
+      })
+    : [];
+  const facts = [...owner, ...g.facts];
+  const crawlRuns = c.runs.map((r) => ({
+    id: r.id,
+    type: "crawl" as const,
+    status: r.status,
+    attempt: r.attempt,
+    query: r.query,
+    hint: r.hint,
+    created_at: r.createdAt.toISOString(),
+    started_at: iso(r.startedAt),
+    finished_at: iso(r.finishedAt),
+    cost_usd: r.costMicros != null ? r.costMicros / 1e6 : null,
+    pages_read: r.pagesRead,
+    searches: r.searches,
+    facts_found: r.factsFound,
+    assets_found: r.assetsFound,
+    stopped_by: r.stoppedBy,
+    error: r.error,
+  }));
+  const metaRuns = g.reads.map((r) => ({
+    id: r.id,
+    type: "meta" as const,
+    status: r.status,
+    trigger: r.trigger,
+    created_at: r.createdAt.toISOString(),
+    started_at: iso(r.startedAt),
+    finished_at: iso(r.finishedAt),
+    // Graph reads cost nothing.
+    cost_usd: 0,
+    ad_accounts: r.adAccounts,
+    ads: r.ads,
+    month_rows: r.monthRows,
+    stopped_by: r.stoppedBy,
+    error: r.error,
+  }));
+  const spend = new Map<string, number>();
+  for (const r of g.pastAds) spend.set(r.currency, (spend.get(r.currency) ?? 0) + r.spendCents);
   return {
     ...rowJson(c),
     phone: c.phone,
     presence: c.presence,
     owner_notes: c.userNotes,
     places: c.places,
-    runs: c.runs.map((r) => ({
-      id: r.id,
-      type: "crawl" as const,
-      status: r.status,
-      attempt: r.attempt,
-      query: r.query,
-      hint: r.hint,
-      created_at: r.createdAt.toISOString(),
-      started_at: r.startedAt?.toISOString() ?? null,
-      finished_at: r.finishedAt?.toISOString() ?? null,
-      cost_usd: r.costMicros != null ? r.costMicros / 1e6 : null,
-      pages_read: r.pagesRead,
-      searches: r.searches,
-      stopped_by: r.stoppedBy,
-      error: r.error,
+    profile: buildProfile(facts).map((p) => ({
+      key: p.key,
+      value: p.value,
+      confidence: p.confidence,
+      source: p.source,
+      source_url: p.sourceUrl,
+      observed_at: p.observedAt.toISOString(),
     })),
-    // Not stored yet: the plan's fact, asset and past-ad tables come later.
-    facts: [],
-    assets: [],
-    past_ads: [],
+    facts: facts
+      .sort((a, b) => a.key.localeCompare(b.key) || Number(Boolean(a.replacedAt)) - Number(Boolean(b.replacedAt)) || b.observedAt.getTime() - a.observedAt.getTime())
+      .map((f) => ({
+        id: f.id,
+        key: f.key,
+        value: f.value,
+        confidence: f.confidence,
+        source: f.source,
+        source_url: f.sourceUrl,
+        evidence: f.evidence,
+        observed_at: f.observedAt.toISOString(),
+        replaced: f.replacedAt !== null,
+      })),
+    assets: g.assets.map((a) => ({ id: a.id, kind: a.kind, url: a.url, page_url: a.pageUrl, description: a.description, source: a.source })),
+    past_ads: pastAdsJson(g.pastAds),
+    past_ads_summary: {
+      ad_accounts: new Set(g.pastAds.map((r) => r.adAccountId)).size,
+      ads: new Set(g.pastAds.map((r) => r.adId)).size,
+      spend: [...spend.entries()].map(([currency, cents]) => ({ currency, cents })),
+      last_read_at: iso(g.reads.find((r) => r.status === "done")?.finishedAt ?? null),
+    },
+    runs: [...crawlRuns, ...metaRuns].sort((a, b) => b.created_at.localeCompare(a.created_at)),
   };
 }

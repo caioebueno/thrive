@@ -148,7 +148,10 @@ describe("GET /v1/team/companies/:id", () => {
     const res = await t.app.inject({ method: "GET", url: `/v1/team/companies/${user.id}`, headers: { cookie } });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body).toMatchObject({ name: "Thrive Kitchen", owner_email: "a@kitchen.com", facts: [], assets: [], past_ads: [] });
+    expect(body).toMatchObject({ name: "Thrive Kitchen", owner_email: "a@kitchen.com", assets: [], past_ads: [] });
+    // Only what the owner typed: no crawl or Meta facts were saved.
+    expect(body.facts.every((f: { source: string }) => f.source === "owner")).toBe(true);
+    expect(body.profile.find((p: { key: string }) => p.key === "business.name")).toMatchObject({ value: "Thrive Kitchen", source: "owner" });
     expect(body.runs).toEqual([
       expect.objectContaining({ type: "crawl", status: "done", cost_usd: 0.71, pages_read: 38, searches: 4, stopped_by: null }),
     ]);

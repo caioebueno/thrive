@@ -14,6 +14,7 @@ import {
 } from "./channels.js";
 import { bareHost, parsePhone } from "./presence.js";
 import type { FetchedPage, PageFetcher } from "./safeFetch.js";
+import type { AssetInput } from "./gather.js";
 
 // The lookup as a crawler: every clue found (a link, a handle, a phone, an email, another name for the business)
 // goes on a queue. Links are read; the rest become targeted web searches. Whatever they turn up adds new clues,
@@ -128,10 +129,12 @@ export interface Facts {
   domains: Set<string>;
   handles: Set<string>;
   cities: Set<string>;
+  /** Emails on their own pages or typed by the owner. */
+  emails: Set<string>;
 }
 
 export function newFacts(name: string): Facts {
-  return { names: new Set([name]), phones: new Set(), domains: new Set(), handles: new Set(), cities: new Set() };
+  return { names: new Set([name]), phones: new Set(), domains: new Set(), handles: new Set(), cities: new Set(), emails: new Set() };
 }
 
 function phoneDigits(e164: string): string {
@@ -266,10 +269,79 @@ export interface CrawlState {
   pagesRead: number;
   /** Set when the crawl stopped on a limit. */
   stoppedBy: string | null;
+  /**
+   * Text of the business's own pages, kept in memory for the facts step and never stored. At most
+   * OWN_PAGES_KEPT pages of OWN_PAGE_CHARS characters.
+   */
+  ownPages: { url: string; text: string }[];
+  /** Photos, videos and logos seen on their own pages, as links. */
+  assets: AssetInput[];
 }
 
 export function newCrawl(name: string): CrawlState {
-  return { frontier: new Frontier(), facts: newFacts(name), places: [], steps: [], pagesRead: 0, stoppedBy: null };
+  return { frontier: new Frontier(), facts: newFacts(name), places: [], steps: [], pagesRead: 0, stoppedBy: null, ownPages: [], assets: [] };
+}
+
+const OWN_PAGES_KEPT = 8;
+const OWN_PAGE_CHARS = 6000;
+const ASSETS_PER_PAGE = 12;
+const ASSETS_KEPT = 40;
+
+/** A page's readable text: title, description and body words, without scripts, styles or markup. */
+export function pageText(html: string): string {
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "";
+  const desc = /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i.exec(html)?.[1] ?? "";
+  const body = html
+    .replace(/<(script|style|noscript|svg|template|iframe)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr)[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  return decode([title, desc, body].join("\n"))
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/[ \t\r]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}
+
+/** Photos, videos and logos on a page, as absolute https links. Tracking pixels, icons and inline data are left out. */
+export function assetsFromPage(html: string, pageUrl: string): AssetInput[] {
+  const out = new Map<string, AssetInput>();
+  const add = (raw: string | undefined, kind: AssetInput["kind"], description?: string | null) => {
+    if (!raw || out.size >= ASSETS_PER_PAGE) return;
+    let url: URL;
+    try {
+      url = new URL(decode(raw.trim()), pageUrl);
+    } catch {
+      return;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return;
+    const s = url.toString();
+    if (/(pixel|spacer|blank|tracking|1x1|favicon)\b/i.test(s) || s.length > 1000) return;
+    if (!out.has(s)) out.set(s, { kind, url: s, pageUrl, description: description ? decode(description).slice(0, 200) : null });
+  };
+  const attr = (tag: string, name: string) => new RegExp(`\\b${name}=["']([^"']+)["']`, "i").exec(tag)?.[1];
+  for (const m of html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*>/gi)) {
+    const content = attr(m[0], "content");
+    add(content, content && /logo/i.test(content) ? "logo" : "photo");
+  }
+  for (const m of html.matchAll(/<meta[^>]+property=["']og:video(?::url)?["'][^>]*>/gi)) add(attr(m[0], "content"), "video");
+  for (const m of html.matchAll(/<link[^>]+rel=["']apple-touch-icon[^"']*["'][^>]*>/gi)) add(attr(m[0], "href"), "logo");
+  for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    const src = attr(tag, "src") ?? attr(tag, "data-src");
+    const alt = attr(tag, "alt") ?? null;
+    if (!src || src.startsWith("data:")) continue;
+    const width = Number(attr(tag, "width") ?? 0);
+    if (width && width < 120) continue;
+    if (/logo/i.test(`${src} ${alt ?? ""} ${attr(tag, "class") ?? ""}`)) add(src, "logo", alt);
+    else if (!/\.svg(\?|$)/i.test(src)) add(src, "photo", alt);
+  }
+  for (const m of html.matchAll(/<(?:video|source)\b[^>]*>/gi)) {
+    const src = attr(m[0], "src");
+    if (src && /\.(mp4|webm|mov)(\?|$)/i.test(src)) add(src, "video");
+  }
+  return [...out.values()];
 }
 
 /** Adds what the owner typed. Typed clues count as theirs. */
@@ -285,6 +357,7 @@ function learn(state: CrawlState, c: Clue): void {
   if (c.type === "phone") state.facts.phones.add(phoneDigits(c.value));
   if (c.type === "handle") state.facts.handles.add(c.value);
   if (c.type === "email") {
+    state.facts.emails.add(c.value);
     const domain = c.value.split("@")[1]!;
     if (!FREE_MAIL.test(domain)) state.facts.domains.add(domain);
   }
@@ -392,6 +465,12 @@ export function absorbPage(state: CrawlState, clue: Clue, step: CrawlStep, page:
   };
   if (owned) {
     learn(state, { ...clue, value: page.url });
+    if (state.ownPages.length < OWN_PAGES_KEPT && !state.ownPages.some((p) => p.url === page.url)) {
+      state.ownPages.push({ url: page.url, text: pageText(page.html).slice(0, OWN_PAGE_CHARS) });
+    }
+    for (const a of assetsFromPage(page.html, page.url)) {
+      if (state.assets.length < ASSETS_KEPT && !state.assets.some((x) => x.url === a.url)) state.assets.push(a);
+    }
     for (const l of found.links) add("url", l);
     for (const n of found.names) state.facts.names.add(n);
     for (const city of found.cities) state.facts.cities.add(city);

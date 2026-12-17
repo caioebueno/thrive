@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { ApiError } from "../lib/errors.js";
 import { runSetup, SETUP_QUEUE, type SetupDeps, type SetupJob, type SetupQueue } from "./setup.worker.js";
 import { LOOKUP_QUEUE, runLookup, type LookupDeps, type LookupJob, type LookupQueue } from "./lookup.worker.js";
+import { META_READ_QUEUE, runMetaRead, type MetaReadDeps, type MetaReadJob, type MetaReadQueue } from "./metaRead.worker.js";
 
 /** Lookups running at once in this process. Each mostly waits on Claude and page loads. */
 const CONCURRENCY = 4;
@@ -74,6 +75,42 @@ export function startSetupWorker(redisUrl: string, deps: SetupDeps) {
     attachLogger(log) {
       deps.log = log;
       worker.on("failed", (job, err) => log.error({ err, setupId: job?.data.setupId }, "setup job failed"));
+    },
+    async close() {
+      await worker.close();
+      await queue.close();
+      await connection.quit();
+    },
+  };
+  return api;
+}
+
+/** Meta reads on BullMQ, with the worker in the API process. Two at a time: each pages through Graph slowly. */
+export function startMetaReadWorker(redisUrl: string, deps: MetaReadDeps) {
+  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const queue = new Queue<MetaReadJob>(META_READ_QUEUE, { connection });
+  const worker = new Worker<MetaReadJob>(META_READ_QUEUE, async (job) => runMetaRead(deps, job.data.metaReadId), {
+    connection,
+    concurrency: 2,
+    // A big account's history can take several minutes.
+    lockDuration: 15 * 60_000,
+  });
+  const api: MetaReadQueue & { close(): Promise<void>; attachLogger(log: FastifyBaseLogger): void } = {
+    async enqueue(metaReadId) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ApiError(503, "queue_unavailable", "Couldn’t start the Meta read. Try again in a minute.")), 5000);
+      });
+      try {
+        // runMetaRead records its own failures, so BullMQ never retries it.
+        await Promise.race([queue.add("meta-read", { metaReadId }, { jobId: metaReadId, removeOnComplete: 1000, removeOnFail: 1000 }), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    attachLogger(log) {
+      deps.log = log;
+      worker.on("failed", (job, err) => log.error({ err, metaReadId: job?.data.metaReadId }, "meta read job failed"));
     },
     async close() {
       await worker.close();

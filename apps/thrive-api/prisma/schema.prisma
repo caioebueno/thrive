@@ -116,8 +116,12 @@ model Business {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  places  Place[]
-  lookups Lookup[]
+  places    Place[]
+  lookups   Lookup[]
+  facts     Fact[]
+  assets    Asset[]
+  metaReads MetaRead[]
+  pastAds   PastAd[]
 }
 
 model Place {
@@ -216,4 +220,130 @@ model Setup {
   emailedAt      DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
+}
+
+/// Where a fact or asset came from. owner: what the owner told us; crawl: read from their pages (by rules or by
+/// Claude); meta: read from Meta with their token.
+enum FactSource {
+  owner
+  crawl
+  meta
+}
+
+/// One thing we know about a business, parsed: never the page it came from. Keys are listed in src/lib/facts.ts.
+/// A newer value for the same key and source replaces the old one (replacedAt set); old rows are kept as history.
+model Fact {
+  id         String     @id @default(cuid())
+  businessId String
+  business   Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  /// e.g. offer.main, area.served, tracking.pixel
+  key        String
+  /// A string, or a list of strings for list keys
+  value      Json
+  confidence Confidence @default(medium)
+  source     FactSource
+  /// The page or Graph object it was read from
+  sourceUrl  String?
+  /// A short quote backing it up, at most 200 characters
+  evidence   String?
+  /// The lookup (crawl) or Meta read that found it
+  lookupId   String?
+  metaReadId String?
+  observedAt DateTime   @default(now())
+  replacedAt DateTime?
+
+  @@index([businessId, key])
+}
+
+enum AssetKind {
+  photo
+  video
+  logo
+}
+
+/// A photo, video or logo of the business, stored as a link to where it lives online. The file isn't copied.
+model Asset {
+  id          String     @id @default(cuid())
+  businessId  String
+  business    Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  kind        AssetKind
+  url         String
+  /// The page it was found on
+  pageUrl     String?
+  /// Alt text or caption, when there is one
+  description String?
+  source      FactSource
+  lookupId    String?
+  metaReadId  String?
+  createdAt   DateTime   @default(now())
+
+  @@unique([businessId, url])
+}
+
+enum MetaReadStatus {
+  queued
+  running
+  done
+  failed
+}
+
+/// One read of the owner's Meta history: every ad account their token reaches, back about 37 months. Read only.
+model MetaRead {
+  id         String         @id @default(cuid())
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     MetaReadStatus @default(queued)
+  /// setup (after setup finished) or team (Read Meta again)
+  trigger    String
+  adAccounts Int?
+  /// Ads that ran as this business, and the month rows saved for them
+  ads        Int?
+  monthRows  Int?
+  /// rate_limit when Meta asked us to slow down and the read stopped early
+  stoppedBy  String?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+/// One ad's results for one month, from any ad account that ran ads as this business. Money in the account
+/// currency's minor unit. Replaced as a whole on each Meta read.
+model PastAd {
+  id              String   @id @default(cuid())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  metaReadId      String
+  adAccountId     String
+  adAccountName   String
+  currency        String
+  campaignId      String
+  campaignName    String
+  adsetId         String
+  adsetName       String
+  adId            String
+  adName          String
+  /// The campaign objective, e.g. OUTCOME_SALES
+  objective       String?
+  /// The ad's status now, e.g. ACTIVE, PAUSED, ARCHIVED
+  status          String?
+  creativeTitle   String?
+  creativeBody    String?
+  creativeLinkUrl String?
+  thumbnailUrl    String?
+  /// First day of the month
+  month           DateTime
+  spendCents      Int
+  impressions     Int
+  clicks          Int
+  sales           Int
+  signUps         Int
+  calls           Int
+  messages        Int
+  createdAt       DateTime @default(now())
+
+  @@unique([businessId, adId, month])
+  @@index([businessId])
 }

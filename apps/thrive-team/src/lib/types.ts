@@ -31,7 +31,7 @@ export interface Place {
   confirmed: boolean;
 }
 
-export interface Run {
+export interface CrawlRun {
   id: string;
   type: "crawl";
   status: string;
@@ -44,8 +44,84 @@ export interface Run {
   cost_usd: number | null;
   pages_read: number | null;
   searches: number | null;
+  facts_found: number | null;
+  assets_found: number | null;
   stopped_by: string | null;
   error: string | null;
+}
+
+export interface MetaRun {
+  id: string;
+  type: "meta";
+  status: string;
+  trigger: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  cost_usd: number;
+  ad_accounts: number | null;
+  ads: number | null;
+  month_rows: number | null;
+  stopped_by: string | null;
+  error: string | null;
+}
+
+export type Run = CrawlRun | MetaRun;
+
+export type FactValue = string | string[];
+export type FactSource = "owner" | "crawl" | "meta";
+
+export interface ProfileEntry {
+  key: string;
+  value: FactValue;
+  confidence: string;
+  source: FactSource;
+  source_url: string | null;
+  observed_at: string;
+}
+
+export interface Fact {
+  id: string;
+  key: string;
+  value: FactValue;
+  confidence: string;
+  source: FactSource;
+  source_url: string | null;
+  evidence: string | null;
+  observed_at: string;
+  replaced: boolean;
+}
+
+export interface Asset {
+  id: string;
+  kind: "photo" | "video" | "logo";
+  url: string;
+  page_url: string | null;
+  description: string | null;
+  source: FactSource;
+}
+
+export interface PastAd {
+  ad_id: string;
+  ad_name: string;
+  ad_account_id: string;
+  ad_account_name: string;
+  campaign_name: string;
+  adset_name: string;
+  objective: string | null;
+  status: string | null;
+  title: string | null;
+  body: string | null;
+  link_url: string | null;
+  thumbnail_url: string | null;
+  first_month: string;
+  last_month: string;
+  months: number;
+  currency: string;
+  spend_cents: number;
+  impressions: number;
+  clicks: number;
+  results: { sales: number; sign_ups: number; calls: number; messages: number };
 }
 
 export interface CompanyDetail extends Company {
@@ -54,7 +130,14 @@ export interface CompanyDetail extends Company {
   owner_notes: string | null;
   places: Place[];
   runs: Run[];
-  facts: unknown[];
-  assets: unknown[];
-  past_ads: unknown[];
+  profile: ProfileEntry[];
+  facts: Fact[];
+  assets: Asset[];
+  past_ads: PastAd[];
+  past_ads_summary: {
+    ad_accounts: number;
+    ads: number;
+    spend: { currency: string; cents: number }[];
+    last_read_at: string | null;
+  };
 }

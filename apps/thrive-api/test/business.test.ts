@@ -84,7 +84,8 @@ describe("POST /v1/business", () => {
     expect(t.search.inputs[1]!.follow).toEqual([
       "phone +19735550142 (find listings and WhatsApp with this number)",
     ]);
-    expect(lookup.costMicros).toBe(20_000 * 4 + 2_000 * 20 + 4 * 10_000 + (20_000 * 4 + 2_000 * 20 + 2 * 10_000));
+    // Two search rounds, then the facts read of their own pages (the fake reader costs 50,000).
+    expect(lookup.costMicros).toBe(20_000 * 4 + 2_000 * 20 + 4 * 10_000 + (20_000 * 4 + 2_000 * 20 + 2 * 10_000) + 50_000);
     expect(lookup.crawl).toMatchObject({ stopped_by: null, steps: expect.arrayContaining([
       { clue: "url:https://thrivekitchen.com/", from: null, did: "read", found: expect.arrayContaining(["Your website", "DoorDash"]) },
     ]) });
