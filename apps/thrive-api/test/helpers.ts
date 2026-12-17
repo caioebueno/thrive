@@ -11,6 +11,7 @@ import type { Candidate } from "../src/lib/channels.js";
 import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
 import { inlineQueue } from "../src/jobs/lookup.worker.js";
+import type { CompanyRow, TeamStore } from "../src/lib/team.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -48,6 +49,9 @@ export function memoryStore(clock: () => Date) {
       }
       for (const l of links) if (l.id === linkId || (l.email === email && !l.usedAt)) l.usedAt = now;
       return { id: user.id, email: user.email, step: user.step };
+    },
+    async useTeamLink(linkId, email, now) {
+      for (const l of links) if (l.id === linkId || (l.email === email && !l.usedAt)) l.usedAt = now;
     },
     async findMe(userId) {
       return users.get(userId) ?? null;
@@ -355,6 +359,47 @@ export function fakeSearcher() {
   return { searcher, state };
 }
 
+/** In-memory TeamStore over the memory auth and business stores. */
+export function memoryTeamStore(
+  mem: ReturnType<typeof memoryStore>,
+  biz: ReturnType<typeof memoryBusinessStore>,
+  clock: () => Date,
+): TeamStore {
+  return {
+    async listCompanies({ q, sort, skip, take }) {
+      const rows: CompanyRow[] = [...mem.users.values()].map((u) => {
+        const b = biz.businesses.get(u.id) ?? null;
+        const c = mem.connections.get(u.id);
+        const lookups = b ? [...biz.lookups.values()].filter((l) => l.businessId === b.id) : [];
+        const budget = biz.budgets.get(u.id);
+        return {
+          userId: u.id,
+          businessId: b?.id ?? null,
+          name: b?.name ?? null,
+          ownerEmail: u.email,
+          step: u.step,
+          signedUpAt: clock(),
+          lastLoginAt: null,
+          pageName: (c?.pageName as string | null) ?? null,
+          adAccountName: (c?.adAccountName as string | null) ?? null,
+          weeklyBudgetCents: budget?.weeklyCents ?? null,
+          currency: budget?.weeklyCents != null ? budget.currency : null,
+          placesKept: b ? (biz.places.get(b.id) ?? []).filter((p) => p.confirmed).length : 0,
+          lastLookupAt: lookups.at(-1)?.createdAt ?? null,
+          lastLookupStatus: lookups.at(-1)?.status ?? null,
+        };
+      });
+      const needle = q?.toLowerCase();
+      const hit = needle ? rows.filter((r) => r.ownerEmail.includes(needle) || (r.name ?? "").toLowerCase().includes(needle)) : rows;
+      if (sort === "name") hit.sort((a, b) => (a.name ?? "\uffff").localeCompare(b.name ?? "\uffff"));
+      else hit.reverse();
+      return hit.slice(skip, skip + take);
+    },
+  };
+}
+
+export const TEAM_EMAIL = "staff@thrive.com";
+
 export async function testApp(
   overrides: Partial<AppDeps> & { searcher?: PlaceSearcher | null; createPausedCampaign?: boolean } = {},
 ) {
@@ -398,6 +443,8 @@ export async function testApp(
       fetchPage: web.fetchPage,
       setup: setup.store,
       setups: setupQueue,
+      teamEmails: [TEAM_EMAIL],
+      team: memoryTeamStore(mem, biz, clock),
       ...depOverrides,
     },
   });

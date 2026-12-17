@@ -1,0 +1,129 @@
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { randomToken, sha256 } from "../lib/crypto.js";
+import { ApiError } from "../lib/errors.js";
+import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanySort } from "../lib/team.js";
+
+const LINK_TTL_MS = 15 * 60 * 1000;
+const MIN_GAP_MS = 60 * 1000;
+const HOURLY_MAX = 5;
+const PAGE_SIZE = 50;
+
+const EmailBody = z.object({ email: z.string().trim().toLowerCase().email() });
+const CompaniesQuery = z.object({
+  q: z.string().trim().max(120).optional(),
+  sort: z.enum(["newest", "name", "active"]).default("newest"),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+});
+
+const ipLimit = {
+  rateLimit: {
+    max: 10,
+    timeWindow: "1 minute",
+    errorResponseBuilder: (_req: FastifyRequest, ctx: { ttl: number }) =>
+      new ApiError(429, "rate_limited", "Too many tries. Wait a minute, then try again.", undefined, {
+        retry_after: Math.max(1, Math.ceil(ctx.ttl / 1000)),
+      }),
+  },
+};
+
+/**
+ * Thrive's team area: staff sign in with an emailed link (only addresses on TEAM_EMAILS get one)
+ * and see every company. Owners' sessions don't open it, and team links don't open owner accounts.
+ */
+export const teamRoutes: FastifyPluginAsync = async (app) => {
+  const { store, webUrl } = app.deps;
+  const now = () => app.deps.now?.() ?? new Date();
+  const allowed = () => app.deps.teamEmails;
+
+  // Same answer for every address, so the list of staff emails can't be probed.
+  app.post("/team/auth/login", { config: ipLimit }, async (req, reply) => {
+    const parsed = EmailBody.safeParse(req.body);
+    if (!parsed.success) throw new ApiError(422, "invalid_email", "Check your email address, like name@thrive.com.", "email");
+    const email = parsed.data.email;
+    const mailer = app.deps.mailer;
+    if (!mailer) throw new ApiError(503, "not_configured", "Email isn't set up on the server yet.", undefined, { key: "RESEND_API_KEY" });
+
+    if (!allowed().includes(email)) {
+      req.log.warn({ team: "login_refused" }, "team sign-in asked for an address not on TEAM_EMAILS");
+      return reply.status(202).send({ sent: true });
+    }
+
+    const key = `${TEAM_LINK_PREFIX}${email}`;
+    const t = now();
+    const recent = await store.linkTimesSince(key, new Date(t.getTime() - 60 * 60 * 1000));
+    const last = recent.at(-1);
+    if ((last && t.getTime() - last.getTime() < MIN_GAP_MS) || recent.length >= HOURLY_MAX) {
+      // Quietly skip: a refusal here would tell a stranger the address is on the list.
+      return reply.status(202).send({ sent: true });
+    }
+
+    const token = randomToken();
+    await store.createLink({ email: key, tokenHash: sha256(token), expiresAt: new Date(t.getTime() + LINK_TTL_MS) });
+    const link = `${webUrl}/api/v1/team/auth/verify?${new URLSearchParams({ token })}`;
+    try {
+      await mailer.sendSignInLink({ to: email, link, kind: "team" });
+    } catch (err) {
+      app.log.error({ err }, "team sign-in email failed");
+      throw new ApiError(502, "email_failed", "We couldn't send the link. Try again in a moment.");
+    }
+    return reply.status(202).send({ sent: true });
+  });
+
+  app.get("/team/auth/verify", { config: ipLimit }, async (req, reply) => {
+    const token = (req.query as { token?: unknown }).token;
+    const expired = `${webUrl}/team/login?error=link_expired`;
+    if (typeof token !== "string" || token.length < 16) return reply.redirect(expired);
+
+    const link = await store.findLink(sha256(token));
+    const t = now();
+    if (!link || link.usedAt || link.expiresAt.getTime() <= t.getTime()) return reply.redirect(expired);
+    if (!link.email.startsWith(TEAM_LINK_PREFIX)) return reply.redirect(expired);
+    const email = link.email.slice(TEAM_LINK_PREFIX.length);
+    if (!allowed().includes(email)) return reply.redirect(`${webUrl}/team/login?error=not_allowed`);
+
+    await store.useTeamLink(link.id, link.email, t);
+    setTeamSession(reply, email);
+    req.log.info({ team: email, action: "signed_in" }, "team sign-in");
+    return reply.redirect(`${webUrl}/team/companies`);
+  });
+
+  app.post("/team/auth/logout", async (_req, reply) => {
+    clearTeamSession(reply);
+    return reply.status(204).send();
+  });
+
+  app.get("/team/me", async (req) => ({ email: requireTeam(req, allowed()) }));
+
+  app.get("/team/companies", async (req) => {
+    const email = requireTeam(req, allowed());
+    const parsed = CompaniesQuery.safeParse(req.query);
+    if (!parsed.success) throw new ApiError(422, "invalid_query", "Check the search and sort.");
+    const { q, sort, page } = parsed.data;
+    // One more than a page, to know whether there is a next one.
+    const rows = await app.deps.team.listCompanies({
+      q: q || null,
+      sort: sort as CompanySort,
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE + 1,
+    });
+    req.log.info({ team: email, action: "companies.list", q: q ?? null, page }, "team viewed companies");
+    return {
+      page,
+      has_more: rows.length > PAGE_SIZE,
+      companies: rows.slice(0, PAGE_SIZE).map((r) => ({
+        user_id: r.userId,
+        business_id: r.businessId,
+        name: r.name,
+        owner_email: r.ownerEmail,
+        step: r.step,
+        signed_up_at: r.signedUpAt.toISOString(),
+        last_login_at: r.lastLoginAt?.toISOString() ?? null,
+        facebook: r.pageName || r.adAccountName ? { page: r.pageName, ad_account: r.adAccountName } : null,
+        budget: r.weeklyBudgetCents != null ? { weekly_amount_cents: r.weeklyBudgetCents, currency: r.currency ?? "USD" } : null,
+        places_kept: r.placesKept,
+        last_lookup: r.lastLookupAt ? { at: r.lastLookupAt.toISOString(), status: r.lastLookupStatus } : null,
+      })),
+    };
+  });
+};

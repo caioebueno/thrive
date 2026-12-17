@@ -6,6 +6,7 @@ import type { PageFetcher } from "./lib/safeFetch.js";
 import type { LookupQueue } from "./jobs/lookup.worker.js";
 import type { SetupQueue } from "./jobs/setup.worker.js";
 import type { SetupStore } from "./lib/setupStore.js";
+import type { TeamStore } from "./lib/team.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -26,6 +27,9 @@ export interface AppDeps {
   setup: SetupStore;
   /** Runs setup after the budget step (BullMQ in production). */
   setups: SetupQueue;
+  /** Thrive staff who may sign in to /team, lowercased. Empty: nobody can. */
+  teamEmails: string[];
+  team: TeamStore;
   now?: () => Date;
 }
 
