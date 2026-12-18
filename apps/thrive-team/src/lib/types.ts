@@ -66,10 +66,41 @@ export interface MetaRun {
   error: string | null;
 }
 
-export type Run = CrawlRun | MetaRun;
+export interface SocialRun {
+  id: string;
+  type: "social";
+  status: string;
+  trigger: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  /** Estimated from the scraping credits used. */
+  cost_usd: number | null;
+  credits: number | null;
+  accounts: number | null;
+  posts: number | null;
+  stopped_by: string | null;
+  error: string | null;
+}
+
+export type Run = CrawlRun | MetaRun | SocialRun;
+
+export interface SocialAccount {
+  network: string;
+  handle: string;
+  url: string;
+  name: string | null;
+  bio: string | null;
+  followers: number | null;
+  posts_count: number | null;
+  posts_read: number;
+  found_from: string;
+  /** read, not_found, failed or skipped */
+  status: string;
+}
 
 export type FactValue = string | string[];
-export type FactSource = "owner" | "crawl" | "meta";
+export type FactSource = "owner" | "crawl" | "meta" | "social";
 
 export interface ProfileEntry {
   key: string;
@@ -130,6 +161,7 @@ export interface CompanyDetail extends Company {
   owner_notes: string | null;
   places: Place[];
   runs: Run[];
+  social_accounts: SocialAccount[];
   profile: ProfileEntry[];
   facts: Fact[];
   assets: Asset[];

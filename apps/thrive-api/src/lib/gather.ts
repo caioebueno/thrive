@@ -76,6 +76,57 @@ export interface PastAdRow {
   messages: number;
 }
 
+/** The run that found a fact or asset. */
+export interface GatherRun {
+  lookupId?: string;
+  metaReadId?: string;
+  socialReadId?: string;
+}
+
+export type SocialReadStatus = MetaReadStatus;
+
+export interface SocialReadRecord {
+  id: string;
+  businessId: string;
+  status: SocialReadStatus;
+  trigger: string;
+  accounts: number | null;
+  posts: number | null;
+  credits: number | null;
+  stoppedBy: string | null;
+  error: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface SocialReadPatch {
+  status?: SocialReadStatus;
+  accounts?: number;
+  posts?: number;
+  credits?: number;
+  stoppedBy?: string | null;
+  error?: string | null;
+  startedAt?: Date;
+  finishedAt?: Date;
+}
+
+/** A public social account of the business, as last read. */
+export interface SocialAccountRow {
+  network: string;
+  handle: string;
+  url: string;
+  name: string | null;
+  bio: string | null;
+  followers: number | null;
+  postsCount: number | null;
+  postsRead: number;
+  /** How we found it: "website", "lookup", "linked from instagram @x". */
+  foundFrom: string;
+  /** read, not_found, failed or skipped (credit cap). */
+  status: string;
+}
+
 export interface GatherStore {
   /**
    * Saves facts from one source. Earlier facts of the same source and key are marked replaced, so the newest
@@ -84,12 +135,12 @@ export interface GatherStore {
   saveFacts(
     businessId: string,
     source: Exclude<FactSourceName, "owner">,
-    run: { lookupId?: string; metaReadId?: string },
+    run: GatherRun,
     facts: FactInput[],
   ): Promise<number>;
   listFacts(businessId: string): Promise<FactRecord[]>;
   /** Adds assets not seen before (by URL). Returns how many were new. */
-  addAssets(businessId: string, source: Exclude<FactSourceName, "owner">, run: { lookupId?: string; metaReadId?: string }, assets: AssetInput[]): Promise<number>;
+  addAssets(businessId: string, source: Exclude<FactSourceName, "owner">, run: GatherRun, assets: AssetInput[]): Promise<number>;
   listAssets(businessId: string): Promise<AssetRecord[]>;
   createMetaRead(businessId: string, trigger: string): Promise<MetaReadRecord>;
   getMetaRead(id: string): Promise<MetaReadRecord | null>;
@@ -99,6 +150,14 @@ export interface GatherStore {
   /** Replaces every past-ad row of the business with these, read by one Meta read. */
   replacePastAds(businessId: string, metaReadId: string, rows: PastAdRow[]): Promise<void>;
   listPastAds(businessId: string): Promise<PastAdRow[]>;
+  createSocialRead(businessId: string, trigger: string): Promise<SocialReadRecord>;
+  getSocialRead(id: string): Promise<SocialReadRecord | null>;
+  latestSocialRead(businessId: string): Promise<SocialReadRecord | null>;
+  listSocialReads(businessId: string, take: number): Promise<SocialReadRecord[]>;
+  updateSocialRead(id: string, patch: SocialReadPatch): Promise<void>;
+  /** Replaces the business's social accounts with these, found by one social read. */
+  replaceSocialAccounts(businessId: string, socialReadId: string, rows: SocialAccountRow[]): Promise<void>;
+  listSocialAccounts(businessId: string): Promise<SocialAccountRow[]>;
 }
 
 const READ_SELECT = {
@@ -115,6 +174,21 @@ const READ_SELECT = {
   finishedAt: true,
   createdAt: true,
   business: { select: { userId: true } },
+} as const;
+
+const SOCIAL_SELECT = {
+  id: true,
+  businessId: true,
+  status: true,
+  trigger: true,
+  accounts: true,
+  posts: true,
+  credits: true,
+  stoppedBy: true,
+  error: true,
+  startedAt: true,
+  finishedAt: true,
+  createdAt: true,
 } as const;
 
 type ReadRow = Prisma.MetaReadGetPayload<{ select: typeof READ_SELECT }>;
@@ -145,6 +219,7 @@ export function prismaGatherStore(db: PrismaClient): GatherStore {
             evidence: f.evidence ?? null,
             lookupId: run.lookupId ?? null,
             metaReadId: run.metaReadId ?? null,
+            socialReadId: run.socialReadId ?? null,
             observedAt: now,
           })),
         }),
@@ -181,6 +256,7 @@ export function prismaGatherStore(db: PrismaClient): GatherStore {
           description: a.description ?? null,
           lookupId: run.lookupId ?? null,
           metaReadId: run.metaReadId ?? null,
+          socialReadId: run.socialReadId ?? null,
         })),
         skipDuplicates: true,
       });
@@ -225,6 +301,38 @@ export function prismaGatherStore(db: PrismaClient): GatherStore {
     async listPastAds(businessId) {
       const rows = await db.pastAd.findMany({ where: { businessId }, orderBy: [{ month: "desc" }, { adId: "asc" }], take: 5000 });
       return rows.map(({ id: _id, businessId: _b, metaReadId: _m, createdAt: _c, ...r }) => r);
+    },
+
+    async createSocialRead(businessId, trigger) {
+      return db.socialRead.create({ data: { businessId, trigger }, select: SOCIAL_SELECT });
+    },
+
+    async getSocialRead(id) {
+      return db.socialRead.findUnique({ where: { id }, select: SOCIAL_SELECT });
+    },
+
+    async latestSocialRead(businessId) {
+      return db.socialRead.findFirst({ where: { businessId }, orderBy: { createdAt: "desc" }, select: SOCIAL_SELECT });
+    },
+
+    async listSocialReads(businessId, take) {
+      return db.socialRead.findMany({ where: { businessId }, orderBy: { createdAt: "desc" }, take, select: SOCIAL_SELECT });
+    },
+
+    async updateSocialRead(id, patch) {
+      await db.socialRead.update({ where: { id }, data: patch });
+    },
+
+    async replaceSocialAccounts(businessId, socialReadId, rows) {
+      await db.$transaction([
+        db.socialAccount.deleteMany({ where: { businessId } }),
+        db.socialAccount.createMany({ data: rows.map((r) => ({ ...r, businessId, socialReadId })) }),
+      ]);
+    },
+
+    async listSocialAccounts(businessId) {
+      const rows = await db.socialAccount.findMany({ where: { businessId }, orderBy: [{ network: "asc" }, { handle: "asc" }], take: 100 });
+      return rows.map(({ id: _id, businessId: _b, socialReadId: _s, createdAt: _c, ...r }) => r);
     },
   };
 }

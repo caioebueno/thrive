@@ -10,6 +10,7 @@ import type { DeployEnv, TeamMember } from "./lib/access.js";
 import type { TeamStore } from "./lib/team.js";
 import type { GatherStore } from "./lib/gather.js";
 import type { MetaReadQueue } from "./jobs/metaRead.worker.js";
+import type { SocialReadQueue } from "./jobs/socialRead.worker.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -41,6 +42,8 @@ export interface AppDeps {
   gather: GatherStore;
   /** Runs Meta reads (BullMQ in production). */
   metaReads: MetaReadQueue;
+  /** Runs social reads (BullMQ in production). */
+  socialReads: SocialReadQueue;
   now?: () => Date;
 }
 

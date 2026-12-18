@@ -304,7 +304,7 @@ describe("team company screen data", () => {
       expect.objectContaining({ ad_id: "ad1", ad_account_id: "act_1", first_month: "2026-10", last_month: "2026-10", spend_cents: 10000, results: { sales: 4, sign_ups: 0, calls: 0, messages: 0 } }),
     ]);
     expect(body.past_ads_summary).toMatchObject({ ad_accounts: 1, ads: 1, spend: [{ currency: "USD", cents: 10000 }] });
-    expect(body.runs.map((r: { type: string }) => r.type).sort()).toEqual(["crawl", "meta"]);
+    expect(body.runs.map((r: { type: string }) => r.type).sort()).toEqual(["crawl", "meta", "social"]);
     expect(body.runs.find((r: { type: string }) => r.type === "crawl")).toMatchObject({ facts_found: 4, assets_found: 2 });
   });
 

@@ -41,6 +41,10 @@ const EnvSchema = z.object({
     z.string().trim().toLowerCase().email().optional(),
   ),
   LOOKUP_COST_CAP_USD: z.coerce.number().positive().max(10).default(0.6),
+  /** ScrapeCreators key for reading public social profiles. Unset: social reads fail with scraper_not_configured. */
+  SCRAPECREATORS_API_KEY: optionalKey,
+  /** Most ScrapeCreators credits one social read may use (one credit per request; about $1–2 per 1,000). */
+  SOCIAL_READ_CREDIT_CAP: z.coerce.number().int().positive().max(10000).default(1500),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { dateTime, money, plural, shortDate, STEP, usd } from "@/lib/format";
-import type { Asset, CompanyDetail, Fact, FactValue, PastAd, Place, ProfileEntry, Run } from "@/lib/types";
+import type { Asset, CompanyDetail, Fact, FactValue, PastAd, Place, ProfileEntry, Run, SocialAccount } from "@/lib/types";
 import { useTeam } from "@/lib/useTeam";
 import { AlertCircle, ChevronLeft, ExternalLink, Inbox, Spinner } from "./icons";
 import { TopBar } from "./TopBar";
@@ -15,6 +15,7 @@ const SECTIONS = [
   { id: "profile", label: "Profile" },
   { id: "facts", label: "Facts" },
   { id: "places", label: "Places" },
+  { id: "social", label: "Social" },
   { id: "assets", label: "Assets" },
   { id: "past-ads", label: "Past ads" },
   { id: "runs", label: "Runs" },
@@ -107,6 +108,7 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
       <Profile profile={c.profile} />
       <Facts facts={c.facts} />
       <Places places={c.places} />
+      <Social accounts={c.social_accounts ?? []} />
       <Assets assets={c.assets} />
       <PastAds c={c} />
       <Runs runs={c.runs} />
@@ -114,17 +116,24 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
   );
 }
 
-/** Admin only: start a crawl or a Meta read. Both are logged by the API. */
+type RunKind = "crawl" | "read-meta" | "read-social";
+const STARTED: Record<RunKind, string> = {
+  crawl: "Crawl started. Runs updates as it goes.",
+  "read-meta": "Meta read started. Runs updates as it goes.",
+  "read-social": "Social read started. Runs updates as it goes.",
+};
+
+/** Admin only: start a crawl, a Meta read or a social read. All are logged by the API. */
 function RunButtons({ c, busy, onStarted }: { c: CompanyDetail; busy: boolean; onStarted: () => Promise<void> }) {
-  const [starting, setStarting] = useState<"crawl" | "read-meta" | null>(null);
+  const [starting, setStarting] = useState<RunKind | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const start = async (what: "crawl" | "read-meta") => {
+  const start = async (what: RunKind) => {
     setStarting(what);
     setNote(null);
     const res = await api(`/v1/team/companies/${encodeURIComponent(c.user_id)}/${what}`, { method: "POST" });
     setStarting(null);
     if (res.ok) {
-      setNote({ ok: true, text: what === "crawl" ? "Crawl started. Runs updates as it goes." : "Meta read started. Runs updates as it goes." });
+      setNote({ ok: true, text: STARTED[what] });
       await onStarted();
     } else setNote({ ok: false, text: res.error.message });
   };
@@ -138,6 +147,10 @@ function RunButtons({ c, busy, onStarted }: { c: CompanyDetail; busy: boolean; o
         <button type="button" className={s.secondary} disabled={starting !== null || busy || !c.facebook} onClick={() => start("read-meta")}>
           {starting === "read-meta" && <Spinner />}
           Read Meta again
+        </button>
+        <button type="button" className={s.secondary} disabled={starting !== null || busy} onClick={() => start("read-social")}>
+          {starting === "read-social" && <Spinner />}
+          Read social again
         </button>
       </div>
       {note ? (
@@ -231,7 +244,7 @@ function Profile({ profile }: { profile: ProfileEntry[] }) {
   );
 }
 
-type FactFilter = "current" | "all" | "low" | "owner" | "crawl" | "meta";
+type FactFilter = "current" | "all" | "low" | "owner" | "crawl" | "meta" | "social";
 
 /** Every fact we stored, with how sure we are, where it came from and the words that show it. */
 function Facts({ facts }: { facts: Fact[] }) {
@@ -257,6 +270,7 @@ function Facts({ facts }: { facts: Fact[] }) {
     { key: "owner", label: "Owner", n: current.filter((f) => f.source === "owner").length },
     { key: "crawl", label: "Crawl", n: current.filter((f) => f.source === "crawl").length },
     { key: "meta", label: "Meta", n: current.filter((f) => f.source === "meta").length },
+    { key: "social", label: "Social", n: current.filter((f) => f.source === "social").length },
   ];
 
   return (
@@ -362,10 +376,60 @@ function Places({ places }: { places: Place[] }) {
   );
 }
 
+const NETWORK: Record<string, string> = {
+  instagram: "Instagram", facebook: "Facebook", tiktok: "TikTok", youtube: "YouTube",
+  linkedin: "LinkedIn", pinterest: "Pinterest", threads: "Threads", x: "X",
+};
+const ACCOUNT_STATUS: Record<string, string> = { read: "Read", not_found: "Not found", failed: "Failed", skipped: "Skipped (credit cap)" };
+
+/** Their public social accounts, as of the last social read. Faded rows couldn't be read. */
+function Social({ accounts }: { accounts: SocialAccount[] }) {
+  return (
+    <Section id="social" title="Social" lead="Public accounts we read, up to 24 months of posts each. Only counts, captions and links are kept.">
+      {accounts.length === 0 ? (
+        <Empty>No accounts read yet. A social read starts after the crawl finds their profiles.</Empty>
+      ) : (
+        <div className={s.scroll}>
+          <table className={`${s.table} ${s.facts}`}>
+            <thead>
+              <tr>
+                <th scope="col" style={{ width: "26%" }}>Account</th>
+                <th scope="col" style={{ width: "12%" }} className={s.num}>Followers</th>
+                <th scope="col" style={{ width: "14%" }} className={s.num}>Posts read</th>
+                <th scope="col" style={{ width: "24%" }}>Found from</th>
+                <th scope="col" style={{ width: "24%" }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.map((a) => (
+                <tr key={`${a.network}:${a.handle}`} className={a.status === "read" ? undefined : s.faded}>
+                  <td>
+                    <a className={s.pageLink} href={a.url} target="_blank" rel="noopener noreferrer nofollow">
+                      {NETWORK[a.network] ?? a.network} {a.network === "facebook" || a.network === "linkedin" ? a.handle : `@${a.handle.replace(/^@/, "")}`}
+                    </a>
+                    {a.name && <span className={s.muted}> · {a.name}</span>}
+                  </td>
+                  <td className={s.num}>{a.followers != null ? a.followers.toLocaleString("en-US") : "—"}</td>
+                  <td className={s.num}>
+                    {a.posts_read.toLocaleString("en-US")}
+                    {a.posts_count != null && <span className={s.muted}> of {a.posts_count.toLocaleString("en-US")}</span>}
+                  </td>
+                  <td className={s.muted}>{a.found_from === "places" ? "Crawl" : a.found_from.replace(/^linked from/, "Linked from")}</td>
+                  <td>{ACCOUNT_STATUS[a.status] ?? a.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 /** Photos, videos and logos, as links to where they live. Pictures load from their own site. */
 function Assets({ assets }: { assets: Asset[] }) {
   return (
-    <Section id="assets" title="Assets" lead="Photos, videos and logos from their own pages, stored as links to where they live online.">
+    <Section id="assets" title="Assets" lead="Photos, videos and logos from their own pages and best social posts, stored as links to where they live online.">
       {assets.length === 0 ? (
         <Empty>Nothing stored yet. Photos and logos show here after a crawl reads their own site.</Empty>
       ) : (
@@ -477,7 +541,7 @@ const RUN_STATUS: Record<string, string> = { queued: "Queued", running: "Running
 
 function Runs({ runs }: { runs: Run[] }) {
   return (
-    <Section id="runs" title="Runs" lead="Each crawl and Meta read, with what it found and cost. No page content is kept.">
+    <Section id="runs" title="Runs" lead="Each crawl, Meta read and social read, with what it found and cost. No page content is kept.">
       {runs.length === 0 ? (
         <Empty>No runs yet. The first crawl starts when the owner tells us where they sell.</Empty>
       ) : (
@@ -502,17 +566,23 @@ function Runs({ runs }: { runs: Run[] }) {
                         r.facts_found != null ? plural(r.facts_found, "fact") : null,
                         r.assets_found ? plural(r.assets_found, "asset") : null,
                       ]
-                    : [
-                        r.ad_accounts != null ? plural(r.ad_accounts, "ad account") : null,
-                        r.ads != null ? plural(r.ads, "ad") : null,
-                      ];
+                    : r.type === "meta"
+                      ? [
+                          r.ad_accounts != null ? plural(r.ad_accounts, "ad account") : null,
+                          r.ads != null ? plural(r.ads, "ad") : null,
+                        ]
+                      : [
+                          r.accounts != null ? plural(r.accounts, "account") : null,
+                          r.posts != null ? plural(r.posts, "post") : null,
+                          r.credits != null ? plural(r.credits, "credit") : null,
+                        ];
                 const shown = found.filter(Boolean);
                 return (
                   <tr key={`${r.type}:${r.id}`}>
                     <td>
-                      {r.type === "crawl" ? "Crawl" : "Meta read"}
+                      {r.type === "crawl" ? "Crawl" : r.type === "meta" ? "Meta read" : "Social read"}
                       {r.type === "crawl" && r.attempt > 1 && <span className={s.muted}> · try {r.attempt}</span>}
-                      {r.type === "meta" && r.trigger === "team" && <span className={s.muted}> · by team</span>}
+                      {r.type !== "crawl" && r.trigger === "team" && <span className={s.muted}> · by team</span>}
                     </td>
                     <td>{dateTime(r.started_at ?? r.created_at)}</td>
                     <td>{shown.length ? shown.join(" · ") : "—"}</td>

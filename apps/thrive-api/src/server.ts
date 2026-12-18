@@ -57,7 +57,10 @@ async function main(): Promise<void> {
   const { prismaBusinessStore } = await import("./lib/businessStore.js");
   const { safeFetcher } = await import("./lib/safeFetch.js");
   const { claudeSearcher } = await import("./lib/placeSearch.js");
-  const { startLookupWorker, startSetupWorker, startMetaReadWorker } = await import("./jobs/queue.js");
+  const { startLookupWorker, startSetupWorker, startMetaReadWorker, startSocialReadWorker } = await import("./jobs/queue.js");
+  const { startSocialRead, DEFAULT_SOCIAL_LIMITS } = await import("./jobs/socialRead.worker.js");
+  const { scrapeCreatorsSource } = await import("./lib/scrapeCreators.js");
+  const { claudeSocialThemes } = await import("./lib/socialThemes.js");
   const { prismaGatherStore } = await import("./lib/gather.js");
   const { claudeFactReader } = await import("./lib/factReader.js");
   const { startMetaRead } = await import("./jobs/metaRead.worker.js");
@@ -70,15 +73,33 @@ async function main(): Promise<void> {
   const gather = prismaGatherStore(db);
   let searcher = null;
   let reader = null;
+  let themes = null;
   if (e.ANTHROPIC_API_KEY) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const anthropic = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
     searcher = claudeSearcher(anthropic);
     reader = claudeFactReader(anthropic);
+    themes = claudeSocialThemes(anthropic);
   }
   const { DEFAULT_LIMITS } = await import("./lib/crawl.js");
   const limits = { ...DEFAULT_LIMITS, costCapMicros: Math.round(e.LOOKUP_COST_CAP_USD * 1e6) };
-  const lookups = startLookupWorker(e.REDIS_URL, { store: business, fetchPage, searcher, limits, gather, reader });
+  const socialReads = startSocialReadWorker(e.REDIS_URL, {
+    gather,
+    business,
+    source: e.SCRAPECREATORS_API_KEY ? scrapeCreatorsSource(e.SCRAPECREATORS_API_KEY) : null,
+    themes,
+    limits: { ...DEFAULT_SOCIAL_LIMITS, creditCap: e.SOCIAL_READ_CREDIT_CAP },
+  });
+  const lookups = startLookupWorker(e.REDIS_URL, {
+    store: business,
+    fetchPage,
+    searcher,
+    limits,
+    gather,
+    reader,
+    // Social accounts it found are read in depth next, when the scraper is set up.
+    afterLookup: e.SCRAPECREATORS_API_KEY ? async (businessId) => void (await startSocialRead(gather, socialReads, businessId, "lookup")) : undefined,
+  });
   const store = prismaStore(db);
   const mailer = e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null;
   const metaClient =
@@ -117,6 +138,7 @@ async function main(): Promise<void> {
       team: prismaTeamStore(db),
       gather,
       metaReads,
+      socialReads,
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,
@@ -135,10 +157,12 @@ async function main(): Promise<void> {
   lookups.attachLogger(app.log);
   setups.attachLogger(app.log);
   metaReads.attachLogger(app.log);
+  socialReads.attachLogger(app.log);
   app.addHook("onClose", async () => {
     await lookups.close();
     await setups.close();
     await metaReads.close();
+    await socialReads.close();
     await db.$disconnect();
   });
   await app.listen({ port: e.PORT, host: "0.0.0.0" });
