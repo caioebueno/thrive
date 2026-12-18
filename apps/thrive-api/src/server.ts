@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   const { prismaBusinessStore } = await import("./lib/businessStore.js");
   const { safeFetcher } = await import("./lib/safeFetch.js");
   const { claudeSearcher } = await import("./lib/placeSearch.js");
-  const { startLookupWorker, startSetupWorker, startMetaReadWorker, startSocialReadWorker } = await import("./jobs/queue.js");
+  const { startLookupWorker, startSetupWorker, startMetaReadWorker, startSocialReadWorker, startPlanRunWorker } = await import("./jobs/queue.js");
   const { startSocialRead, DEFAULT_SOCIAL_LIMITS } = await import("./jobs/socialRead.worker.js");
   const { scrapeCreatorsSource } = await import("./lib/scrapeCreators.js");
   const { claudeSocialThemes } = await import("./lib/socialThemes.js");
@@ -74,12 +74,15 @@ async function main(): Promise<void> {
   let searcher = null;
   let reader = null;
   let themes = null;
+  let agentModel = null;
   if (e.ANTHROPIC_API_KEY) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const anthropic = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
     searcher = claudeSearcher(anthropic);
     reader = claudeFactReader(anthropic);
     themes = claudeSocialThemes(anthropic);
+    const { claudeAgentModel } = await import("./agents/runner.js");
+    agentModel = claudeAgentModel(anthropic);
   }
   const { DEFAULT_LIMITS } = await import("./lib/crawl.js");
   const limits = { ...DEFAULT_LIMITS, costCapMicros: Math.round(e.LOOKUP_COST_CAP_USD * 1e6) };
@@ -108,6 +111,15 @@ async function main(): Promise<void> {
       : null;
   const webUrl = e.WEB_URL.replace(/\/$/, "");
   const setup = prismaSetupStore(db);
+  const { prismaPlanRunStore } = await import("./agents/planStore.js");
+  const planRuns = prismaPlanRunStore(db);
+  const planRunQueue = startPlanRunWorker(e.REDIS_URL, {
+    runs: planRuns,
+    business,
+    gather,
+    model: agentModel,
+    costCapMicros: Math.round(e.PLAN_RUN_COST_CAP_USD * 1e6),
+  });
   const metaReads = startMetaReadWorker(e.REDIS_URL, { gather, auth: store, business, meta: metaClient, tokenKey: e.TOKEN_ENC_KEY });
   const setups = startSetupWorker(e.REDIS_URL, {
     setup,
@@ -139,6 +151,8 @@ async function main(): Promise<void> {
       gather,
       metaReads,
       socialReads,
+      planRuns,
+      planRunQueue,
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,
@@ -158,11 +172,13 @@ async function main(): Promise<void> {
   setups.attachLogger(app.log);
   metaReads.attachLogger(app.log);
   socialReads.attachLogger(app.log);
+  planRunQueue.attachLogger(app.log);
   app.addHook("onClose", async () => {
     await lookups.close();
     await setups.close();
     await metaReads.close();
     await socialReads.close();
+    await planRunQueue.close();
     await db.$disconnect();
   });
   await app.listen({ port: e.PORT, host: "0.0.0.0" });

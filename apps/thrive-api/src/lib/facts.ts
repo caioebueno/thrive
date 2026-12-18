@@ -1,7 +1,7 @@
 // What we know about a business, as facts: one key, one value, how sure we are and where it came from.
 // The catalog below is the list of keys. It is general on purpose: it fits a café, a plumber, a shop or a coach.
 
-export type FactSourceName = "owner" | "crawl" | "meta" | "social";
+export type FactSourceName = "owner" | "crawl" | "meta" | "social" | "web";
 export type FactConfidence = "low" | "medium" | "high";
 /** A string, or a short list of strings for list keys. */
 export type FactValue = string | string[];

@@ -45,6 +45,8 @@ const EnvSchema = z.object({
   SCRAPECREATORS_API_KEY: optionalKey,
   /** Most ScrapeCreators credits one social read may use (one credit per request; about $1–2 per 1,000). */
   SOCIAL_READ_CREDIT_CAP: z.coerce.number().int().positive().max(10000).default(1500),
+  /** Most one ad-plan agent run may spend on models and web searches, in dollars. */
+  PLAN_RUN_COST_CAP_USD: z.coerce.number().positive().max(50).default(10),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

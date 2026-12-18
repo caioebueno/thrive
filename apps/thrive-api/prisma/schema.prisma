@@ -124,6 +124,7 @@ model Business {
   pastAds        PastAd[]
   socialReads    SocialRead[]
   socialAccounts SocialAccount[]
+  planRuns       PlanRun[]
 }
 
 model Place {
@@ -225,12 +226,14 @@ model Setup {
 }
 
 /// Where a fact or asset came from. owner: what the owner told us; crawl: read from their pages (by rules or by
-/// Claude); meta: read from Meta with their token; social: read from their public social profiles.
+/// Claude); meta: read from Meta with their token; social: read from their public social profiles; web: found on the
+/// web by the ad-plan data collector, always with the page and a quote.
 enum FactSource {
   owner
   crawl
   meta
   social
+  web
 }
 
 /// One thing we know about a business, parsed: never the page it came from. Keys are listed in src/lib/facts.ts.
@@ -399,4 +402,62 @@ model SocialAccount {
   createdAt    DateTime @default(now())
 
   @@index([businessId])
+}
+
+enum PlanRunStatus {
+  queued
+  running
+  /// The plans are written and reviewed; the owner has to approve the best one
+  waiting_owner
+  done
+  failed
+}
+
+/// One run of the ad-plan agents for a business: gather facts, write 4 plans, review, rewrite the best 2, approve.
+/// Read only: a run never changes ads or budgets.
+model PlanRun {
+  id            String        @id @default(cuid())
+  businessId    String
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status        PlanRunStatus @default(queued)
+  /// 1 Gather facts, 2 Write plans, 3 Review, 4 Rewrite best 2, 5 Approve
+  step          Int           @default(1)
+  /// team (started from the team dashboard)
+  trigger       String
+  /// Agent ids the coordinator stopped, like planner_local when its plan wasn't in the top 2
+  stoppedAgents String[]      @default([])
+  /// Every plan version with its scores, and which one won: { plans: [...], winner }
+  result        Json?
+  /// Tokens and searches used, per agent
+  usage         Json?
+  /// Measured cost in millionths of a dollar
+  costMicros    Int?
+  error         String?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime      @default(now())
+
+  messages PlanRunMessage[]
+
+  @@index([businessId, createdAt])
+}
+
+/// A message between agents in a plan run. Every message goes to or from the coordinator.
+model PlanRunMessage {
+  id         String   @id @default(cuid())
+  runId      String
+  run        PlanRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  /// The step the run was on when it was sent
+  step       Int
+  /// Agent id: coordinator, data, planner_promo, reviewer_budget, owner...
+  from       String
+  to         String[]
+  text       String
+  /// Name of what it carries, like "Facts sheet", "Plan v1" or "Scores"
+  attachment String?
+  /// What it carries: the plan or the score card
+  data       Json?
+  at         DateTime @default(now())
+
+  @@index([runId, at])
 }

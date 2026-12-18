@@ -244,7 +244,7 @@ function Profile({ profile }: { profile: ProfileEntry[] }) {
   );
 }
 
-type FactFilter = "current" | "all" | "low" | "owner" | "crawl" | "meta" | "social";
+type FactFilter = "current" | "all" | "low" | "owner" | "crawl" | "meta" | "social" | "web";
 
 /** Every fact we stored, with how sure we are, where it came from and the words that show it. */
 function Facts({ facts }: { facts: Fact[] }) {
@@ -271,6 +271,7 @@ function Facts({ facts }: { facts: Fact[] }) {
     { key: "crawl", label: "Crawl", n: current.filter((f) => f.source === "crawl").length },
     { key: "meta", label: "Meta", n: current.filter((f) => f.source === "meta").length },
     { key: "social", label: "Social", n: current.filter((f) => f.source === "social").length },
+    { key: "web", label: "Web (agents)", n: current.filter((f) => f.source === "web").length },
   ];
 
   return (

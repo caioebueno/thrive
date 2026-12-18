@@ -11,6 +11,8 @@ import type { TeamStore } from "./lib/team.js";
 import type { GatherStore } from "./lib/gather.js";
 import type { MetaReadQueue } from "./jobs/metaRead.worker.js";
 import type { SocialReadQueue } from "./jobs/socialRead.worker.js";
+import type { PlanRunQueue } from "./agents/planRun.js";
+import type { PlanRunStore } from "./agents/planStore.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -44,6 +46,10 @@ export interface AppDeps {
   metaReads: MetaReadQueue;
   /** Runs social reads (BullMQ in production). */
   socialReads: SocialReadQueue;
+  /** Ad-plan agent runs and their messages. */
+  planRuns: PlanRunStore;
+  /** Runs the ad-plan agents (BullMQ in production). */
+  planRunQueue: PlanRunQueue;
   now?: () => Date;
 }
 
