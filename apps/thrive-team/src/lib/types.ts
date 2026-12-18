@@ -173,3 +173,38 @@ export interface CompanyDetail extends Company {
     last_read_at: string | null;
   };
 }
+
+export type PlanRunStatus = "queued" | "running" | "waiting_owner" | "done" | "failed";
+
+/** One run of the ad-plan agents, as listed on the company page. */
+export interface PlanRun {
+  id: string;
+  status: PlanRunStatus;
+  /** 1 Gather facts … 5 Approve */
+  step: number;
+  trigger: string;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  cost_usd: number | null;
+}
+
+export interface PlanRunMessage {
+  id: string;
+  step: number;
+  /** Agent id, like coordinator or planner_promo */
+  from: string;
+  to: string[];
+  text: string;
+  attachment: string | null;
+  data: unknown;
+  at: string;
+}
+
+export interface PlanRunDetail extends PlanRun {
+  company: { user_id: string; name: string | null };
+  stopped_agents: string[];
+  result: { winner?: { agent: string; version: number } } | null;
+  messages: PlanRunMessage[];
+}
