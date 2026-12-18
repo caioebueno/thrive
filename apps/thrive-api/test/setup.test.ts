@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encrypt } from "../src/lib/crypto.js";
 import { graphClient, MetaError } from "../src/lib/meta.js";
 import { setupReadyEmailContent } from "../src/lib/email.js";
-import { account, cookieFrom, page, testApp, TOKEN_KEY, tokenFrom } from "./helpers.js";
+import { sampleDaily } from "../src/journal/sample.js";
+import { account, cookieFrom, page, TEAM_EMAIL, testApp, TOKEN_KEY, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
 let cookie: string;
@@ -33,14 +34,34 @@ const req = (method: "GET" | "PUT" | "POST", url: string, payload?: object) =>
   t.app.inject({ method, url, payload, headers: { cookie } });
 const startSettingUp = () => req("PUT", "/v1/budget", { weekly_amount_cents: 10000 });
 
+/** The team adds an entry of this kind for the owner and publishes it. */
+let team = "";
+async function publish(kind: "first_plan" | "daily", date = "2026-12-14") {
+  if (!team) {
+    await t.app.inject({ method: "POST", url: "/v1/team/auth/login", payload: { email: TEAM_EMAIL } });
+    const login = await t.app.inject({ method: "GET", url: `/v1/team/auth/verify?token=${tokenFrom(t.sent.at(-1)!.link)}` });
+    team = cookieFrom(login.headers["set-cookie"]);
+  }
+  const added = await t.app.inject({
+    method: "POST",
+    url: `/v1/team/companies/${userId}/journal`,
+    headers: { cookie: team },
+    payload: { ...sampleDaily(date), kind },
+  });
+  expect(added.statusCode).toBe(201);
+  const res = await t.app.inject({ method: "POST", url: `/v1/team/journal/${added.json().entry.id}/publish`, headers: { cookie: team } });
+  expect(res.statusCode).toBe(200);
+}
+
 afterEach(async () => {
+  team = "";
   await t.app.close();
 });
 
 describe("setting up", () => {
   beforeEach(() => onBudget());
 
-  it("starts when the budget is saved, shows running, then ready, and emails once", async () => {
+  it("starts when the budget is saved, and stays on Setting up until the first plan is published", async () => {
     expect((await startSettingUp()).statusCode).toBe(200);
     expect(t.setupJobs).toEqual([{ setupId: "setup_1", attempt: 1 }]);
 
@@ -53,22 +74,35 @@ describe("setting up", () => {
     });
 
     await t.idle();
-    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "ready", error: null });
-    expect(t.mem.users.get(userId)!.step).toBe("ready");
-    // Then the owner's Meta history is read in the background.
-    expect(t.metaReadIds).toHaveLength(1);
-    expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("ready");
-    expect(t.readyEmails).toEqual([
-      { to: "owner@business.com", businessName: "Thrive Kitchen", link: "https://web.test/journal" },
-    ]);
+    // Done on Meta, and the owner's Meta history is read in the background for the agents...
     expect(t.setup.get("setup_1")).toMatchObject({
       status: "ready",
       steps: [
         { key: "meta_access", state: "done" },
         { key: "campaign", state: "skipped", detail: "SETUP_CREATE_PAUSED_CAMPAIGN is off" },
-        { key: "email", state: "done" },
       ],
     });
+    expect(t.metaReadIds).toHaveLength(1);
+    // ...but the owner keeps seeing Setting up: there's no first plan yet.
+    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "running", error: null });
+    expect(t.mem.users.get(userId)!.step).toBe("setting_up");
+    expect(t.readyEmails).toEqual([]);
+
+    // Another kind of entry doesn't open the app.
+    await publish("daily", "2026-12-13");
+    expect(t.mem.users.get(userId)!.step).toBe("setting_up");
+
+    await publish("first_plan");
+    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "ready", error: null });
+    expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("ready");
+    expect(t.readyEmails).toEqual([
+      { to: "owner@business.com", businessName: "Thrive Kitchen", link: "https://web.test/journal" },
+    ]);
+    expect(t.setup.get("setup_1")!.steps.at(-1)).toEqual({ key: "email", state: "done" });
+
+    // A later first plan (a replaced one, say) doesn't email again.
+    await publish("first_plan", "2026-12-15");
+    expect(t.readyEmails).toHaveLength(1);
   });
 
   it("only reads from Meta while the paused-campaign flag is off", async () => {
@@ -109,7 +143,8 @@ describe("setting up", () => {
     expect(retry.statusCode).toBe(202);
     expect(t.setupJobs.at(-1)).toEqual({ setupId: "setup_1", attempt: 2 });
     await t.idle();
-    expect((await req("GET", "/v1/setup")).json().status).toBe("ready");
+    expect(t.setup.get("setup_1")).toMatchObject({ status: "ready", error: null });
+    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "running", error: null });
   });
 
   it("refuses Try again while setup is running", async () => {
@@ -148,7 +183,7 @@ describe("setting up", () => {
     // The first job, delivered again late, does nothing: only attempt 2 runs.
     await t.app.deps.setups.enqueue({ setupId: "setup_1", attempt: 1 });
     await t.idle();
-    expect(t.readyEmails).toHaveLength(1);
+    expect(t.metaReadIds).toHaveLength(1);
     expect(t.setup.get("setup_1")).toMatchObject({ status: "ready", attempt: 2 });
   });
 
@@ -156,6 +191,7 @@ describe("setting up", () => {
     t.mail.readyError = new Error("Resend down");
     await startSettingUp();
     await t.idle();
+    await publish("first_plan");
     expect((await req("GET", "/v1/setup")).json().status).toBe("ready");
     expect(t.setup.get("setup_1")!.steps.at(-1)).toMatchObject({ key: "email", state: "failed" });
   });

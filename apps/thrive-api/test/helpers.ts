@@ -216,6 +216,9 @@ export function memoryBusinessStore(clock: () => Date) {
     async getBusiness(userId) {
       return businesses.get(userId) ?? null;
     },
+    async getBusinessById(id) {
+      return [...businesses.values()].find((b) => b.id === id) ?? null;
+    },
     async saveBusiness(userId, b) {
       const prev = businesses.get(userId);
       const next = { id: prev?.id ?? `b${++seq}`, userId, name: b.name, presence: b.presence };
