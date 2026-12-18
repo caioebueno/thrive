@@ -10,6 +10,8 @@ import { startSocialRead } from "../jobs/socialRead.worker.js";
 import { startPlanRun } from "../agents/planRun.js";
 import type { PlanMessageRecord, PlanRunRecord } from "../agents/planStore.js";
 import { startBusinessLookup } from "./business.js";
+import { EntryInput } from "../journal/entry.js";
+import { teamEntryJson } from "../journal/json.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
@@ -227,6 +229,38 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     const runs = c.businessId ? await app.deps.planRuns.listRuns(c.businessId, 50) : [];
     return { plan_runs: runs.map((r) => ({ ...planRunJson(r), messages: r.messageCount })) };
   });
+
+  // The company's journal, drafts included, so the team can read an entry before the owner does.
+  app.get("/team/companies/:id/journal", async (req) => {
+    requireTeam(req, roster(), READ);
+    const c = await company(req);
+    const entries = c.businessId ? await app.deps.journal.list(c.businessId, { take: 60 }) : [];
+    return { entries: entries.map(teamEntryJson) };
+  });
+
+  // Saves a draft entry: the agents' writer will call the store directly; this lets the team add one by hand.
+  app.post("/team/companies/:id/journal", async (req, reply) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    if (!c.businessId) throw new ApiError(409, "no_business", "This owner hasn’t told us about a business yet.");
+    const input = EntryInput.parse(req.body);
+    const saved = await app.deps.journal.saveDraft(c.businessId, input);
+    if ("conflict" in saved) throw new ApiError(409, "entry_published", "The owner already has a published entry for that day.");
+    req.log.info({ team: email, action: "journal.draft", userId: c.userId, journalEntryId: saved.entry.id }, "team saved a journal draft");
+    return reply.status(201).send({ entry: teamEntryJson(saved.entry) });
+  });
+
+  // The team's yes or no. Every entry needs a yes before the owner sees it.
+  for (const [path, status] of [["publish", "published"], ["hold", "held"]] as const) {
+    app.post(`/team/journal/:id/${path}`, async (req) => {
+      const { email } = requireTeam(req, roster(), ADMIN);
+      const id = (req.params as { id: string }).id;
+      const e = typeof id === "string" && id.length <= 64 ? await app.deps.journal.review(id, status, email, now()) : null;
+      if (!e) throw new ApiError(404, "not_found", "We couldn't find that entry.");
+      req.log.info({ team: email, action: `journal.${path}`, journalEntryId: e.id }, "team reviewed a journal entry");
+      return { entry: teamEntryJson(e) };
+    });
+  }
 
   // The run screen polls this while the run is live.
   app.get("/team/plan-runs/:id", async (req) => {

@@ -22,6 +22,7 @@ import { inlinePlanRunQueue } from "../src/agents/planRun.js";
 import type { PlanMessageRecord, PlanRunRecord, PlanRunStore } from "../src/agents/planStore.js";
 import { emptyUsage, type AgentModel, type AgentTask } from "../src/agents/runner.js";
 import { runTool } from "../src/agents/tools.js";
+import { actionRows, type JournalActionRecord, type JournalEntryRecord, type JournalStore } from "../src/journal/store.js";
 import type { ReadOptions, SocialSource } from "../src/lib/scrapeCreators.js";
 import { ScrapeError } from "../src/lib/scrapeCreators.js";
 import { accountKey, type SocialAccountRef, type SocialProfile } from "../src/lib/social.js";
@@ -698,6 +699,64 @@ export function memoryPlanRunStore(biz: ReturnType<typeof memoryBusinessStore>, 
   return { store, runs, messages };
 }
 
+/** In-memory JournalStore. */
+export function memoryJournalStore(clock: () => Date) {
+  const entries = new Map<string, JournalEntryRecord>();
+  let seq = 0;
+  const copy = (e: JournalEntryRecord): JournalEntryRecord => ({ ...e, actions: e.actions.map((a) => ({ ...a })) });
+  const findAction = (id: string) => {
+    for (const e of entries.values()) {
+      const a = e.actions.find((x) => x.id === id);
+      if (a) return { e, a };
+    }
+    return null;
+  };
+  const store: JournalStore = {
+    async saveDraft(businessId, input) {
+      const old = [...entries.values()].find((e) => e.businessId === businessId && e.date === input.date);
+      if (old?.status === "published") return { conflict: "published" };
+      if (old) entries.delete(old.id);
+      const id = `entry${++seq}`;
+      const actions: JournalActionRecord[] = actionRows(input).map((a) => ({ ...a, id: `act${++seq}`, entryId: id, status: "waiting", decidedAt: null }));
+      const e: JournalEntryRecord = {
+        id, businessId, date: input.date, kind: input.kind, status: "draft", title: input.title, summary: input.summary,
+        blocks: input.blocks, planRunId: input.plan_run_id ?? null, reviewedBy: null, reviewedAt: null, publishedAt: null,
+        createdAt: clock(), actions,
+      };
+      entries.set(id, e);
+      return { entry: copy(e) };
+    },
+    async getEntry(id) {
+      const e = entries.get(id);
+      return e ? copy(e) : null;
+    },
+    async list(businessId, opts) {
+      return [...entries.values()]
+        .filter((e) => e.businessId === businessId && (!opts.status || e.status === opts.status) && (!opts.before || e.date < opts.before))
+        .sort((a, b) => (a.date < b.date ? 1 : -1))
+        .slice(0, opts.take)
+        .map(copy);
+    },
+    async review(id, status, by, at) {
+      const e = entries.get(id);
+      if (!e) return null;
+      Object.assign(e, { status, reviewedBy: by, reviewedAt: at, publishedAt: status === "published" ? at : null });
+      return copy(e);
+    },
+    async getAction(id) {
+      const f = findAction(id);
+      return f ? { ...f.a, businessId: f.e.businessId, entryStatus: f.e.status } : null;
+    },
+    async decideAction(id, status, at) {
+      const f = findAction(id);
+      if (!f || f.a.status !== "waiting") return null;
+      Object.assign(f.a, { status, decidedAt: at });
+      return { ...f.a };
+    },
+  };
+  return { store, entries };
+}
+
 /** A plan as a planner would hand it in. */
 export function fakePlan(title: string, over: Record<string, unknown> = {}) {
   return {
@@ -774,6 +833,7 @@ export async function testApp(
   const socialReads = inlineSocialReadQueue({ gather: gather.store, business: biz.store, source: social.source, themes: null, now: clock });
   const planRuns = memoryPlanRunStore(biz, clock);
   const agents = fakeAgentModel();
+  const journal = memoryJournalStore(clock);
   const planRunQueue = inlinePlanRunQueue({ runs: planRuns.store, business: biz.store, gather: gather.store, model: agents.model, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
@@ -821,6 +881,7 @@ export async function testApp(
       socialReads,
       planRuns: planRuns.store,
       planRunQueue,
+      journal: journal.store,
       ...depOverrides,
     },
   });
@@ -840,6 +901,7 @@ export async function testApp(
     },
     planRuns,
     agents,
+    journal,
     setup: setup.rows,
     gather,
     factReader: facts.state,
