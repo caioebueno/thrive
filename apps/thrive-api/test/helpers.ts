@@ -723,7 +723,7 @@ export function memoryJournalStore(clock: () => Date) {
       const actions: JournalActionRecord[] = actionRows(input).map((a) => ({ ...a, id: `act${++seq}`, entryId: id, status: "waiting", decidedAt: null }));
       const e: JournalEntryRecord = {
         id, businessId, date: input.date, kind: input.kind, status: "draft", title: input.title, summary: input.summary,
-        blocks: input.blocks, planRunId: input.plan_run_id ?? null, reviewedBy: null, reviewedAt: null, publishedAt: null,
+        blocks: input.blocks, planRunId: input.plan_run_id ?? null, reviewedBy: null, reviewedAt: null, holdNote: null, publishedAt: null,
         createdAt: clock(), actions,
       };
       entries.set(id, e);
@@ -740,10 +740,18 @@ export function memoryJournalStore(clock: () => Date) {
         .slice(0, opts.take)
         .map(copy);
     },
-    async review(id, status, by, at) {
+    async listByStatus(status, take) {
+      return [...entries.values()]
+        .filter((e) => e.status === status)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .slice(0, take)
+        .map(copy);
+    },
+    async review(id, status, by, at, note) {
       const e = entries.get(id);
       if (!e) return null;
-      Object.assign(e, { status, reviewedBy: by, reviewedAt: at, publishedAt: status === "published" ? at : null });
+      const holdNote = status === "held" ? (note ?? null) : null;
+      Object.assign(e, { status, reviewedBy: by, reviewedAt: at, holdNote, publishedAt: status === "published" ? at : null });
       return copy(e);
     },
     async getAction(id) {

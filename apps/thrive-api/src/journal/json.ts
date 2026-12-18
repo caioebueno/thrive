@@ -39,6 +39,7 @@ export function teamEntryJson(e: JournalEntryRecord) {
     plan_run_id: e.planRunId,
     reviewed_by: e.reviewedBy,
     reviewed_at: e.reviewedAt?.toISOString() ?? null,
+    hold_note: e.holdNote,
     created_at: e.createdAt.toISOString(),
   };
 }

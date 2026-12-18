@@ -125,3 +125,39 @@ describe("the journal", () => {
     expect((await answer(photo.id, "approve", other.cookie)).statusCode).toBe(404);
   });
 });
+
+describe("journal to review", () => {
+  it("lists every company's drafts, first plans with a waiting owner first, and holds with a note", async () => {
+    const a = await owner("a@kitchen.com");
+    const b = await owner("b@bakery.com");
+    t.mem.setStep(b.user.id, "setting_up");
+    const team = await teamCookie();
+    const add = (userId: string, body: object) =>
+      t.app.inject({ method: "POST", url: `/v1/team/companies/${userId}/journal`, headers: { cookie: team }, payload: body });
+    const daily = (await add(a.user.id, sampleDaily("2026-12-18"))).json().entry;
+    const first = (await add(b.user.id, { ...sampleDaily("2026-12-18"), kind: "first_plan" })).json().entry;
+
+    let res = await t.app.inject({ method: "GET", url: "/v1/team/journal", headers: { cookie: team } });
+    expect(res.json().entries.map((e: { id: string; owner_waiting: boolean }) => [e.id, e.owner_waiting])).toEqual([
+      [first.id, true],
+      [daily.id, false],
+    ]);
+    expect(res.json().entries[1].company).toEqual({ user_id: a.user.id, name: "Thrive Kitchen" });
+
+    res = await t.app.inject({ method: "GET", url: `/v1/team/journal/${daily.id}`, headers: { cookie: team } });
+    expect(res.json().entry).toMatchObject({ id: daily.id, status: "draft", hold_note: null });
+
+    res = await t.app.inject({ method: "POST", url: `/v1/team/journal/${daily.id}/hold`, headers: { cookie: team }, payload: { note: "Order count is from last week" } });
+    expect(res.json().entry).toMatchObject({ status: "held", hold_note: "Order count is from last week" });
+
+    res = await t.app.inject({ method: "GET", url: "/v1/team/journal?status=held", headers: { cookie: team } });
+    expect(res.json().entries.map((e: { id: string }) => e.id)).toEqual([daily.id]);
+    res = await t.app.inject({ method: "GET", url: "/v1/team/journal", headers: { cookie: team } });
+    expect(res.json().entries.map((e: { id: string }) => e.id)).toEqual([first.id]);
+
+    // Publishing clears the note.
+    res = await t.app.inject({ method: "POST", url: `/v1/team/journal/${daily.id}/publish`, headers: { cookie: team } });
+    expect(res.json().entry).toMatchObject({ status: "published", hold_note: null });
+    expect((await t.app.inject({ method: "GET", url: "/v1/team/journal" })).statusCode).toBe(401);
+  });
+});

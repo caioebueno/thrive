@@ -1,0 +1,173 @@
+/* The team's review screens. The entry itself uses journal.module.css, as the owner's app does. */
+
+.frame {
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--page);
+  overflow: hidden;
+}
+
+.frame .day {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 32px;
+  padding: 36px 32px 40px;
+  border-bottom: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 40px;
+  align-items: start;
+}
+
+.side {
+  position: sticky;
+  top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cardTitle {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.buttons {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.note {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 88px;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: 14px/20px var(--font-sans), system-ui, sans-serif;
+  resize: vertical;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.note:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  margin: 8px 0 32px;
+}
+
+.title {
+  margin: 0;
+  font-size: 40px;
+  line-height: 48px;
+}
+
+.sub {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink-muted);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: var(--chip);
+  color: #3d3d3d;
+}
+
+.pillFirst {
+  background: var(--green);
+  color: var(--on-green);
+}
+
+.status {
+  font-size: 14px;
+  line-height: 20px;
+  padding: 6px 14px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f2a65a;
+}
+
+.waiting {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: #a35f1c;
+  font-weight: 500;
+}
+
+.kindCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.navCount {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f2a65a;
+  color: var(--ink);
+}
+
+@media (max-width: 960px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side {
+    position: static;
+  }
+  .frame .day {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 24px 20px;
+  }
+}
+
+.frame .when {
+  position: static;
+}
+
+.buttons > button {
+  padding: 0 20px;
+}

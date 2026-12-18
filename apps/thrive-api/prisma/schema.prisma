@@ -503,6 +503,8 @@ model JournalEntry {
   /// Team member's email who published or held it
   reviewedBy  String?
   reviewedAt  DateTime?
+  /// Why the team held it, for whoever rewrites it
+  holdNote    String?
   publishedAt DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
