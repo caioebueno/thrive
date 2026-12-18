@@ -1,20 +1,43 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { useMe } from "@/lib/session";
+import { rememberStep, STEP_PATH, useMe } from "@/lib/session";
 import { Logo } from "../Logo";
 import s from "./settingUp.module.css";
 
+// How often to ask whether the first plan is out. It takes hours, so there's no rush.
+const POLL_MS = 30_000;
+
 /**
- * Setting up, as on the Feed-Waiting-Design board. For now it stays on this loading screen:
- * there's no first day to open yet, so it doesn't move on or show errors.
+ * Setting up, as on the Feed-Waiting-Design board. The owner stays here until the team publishes their
+ * first plan; then the step is "ready" and this opens the journal. It doesn't show setup errors: the team handles those.
  */
 export function SettingUpStep() {
-  const me = useMe((step) => step === "setting_up" || step === "ready");
+  const me = useMe((step) => step === "setting_up");
   const router = useRouter();
   const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    if (!me) return;
+    let stop = false;
+    const check = async () => {
+      const res = await api<{ status: "running" | "ready" | "failed" }>("/v1/setup");
+      if (stop || !res.ok || res.data.status !== "ready") return;
+      rememberStep("ready");
+      router.replace(STEP_PATH.ready);
+    };
+    void check();
+    const id = setInterval(check, POLL_MS);
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stop = true;
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [me, router]);
 
   async function logOut() {
     setLeaving(true);

@@ -75,6 +75,7 @@ export interface BudgetRecord {
 
 export interface BusinessStore {
   getBusiness(userId: string): Promise<BusinessRecord | null>;
+  getBusinessById(id: string): Promise<BusinessRecord | null>;
   /** Saves name and presence. When either changes, earlier places are removed, since they were for another search. */
   saveBusiness(userId: string, b: { name: string; presence: string; phone: string | null }): Promise<BusinessRecord>;
   /** Changes only the name, from Settings. Places stay. */
@@ -142,6 +143,10 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
   return {
     async getBusiness(userId) {
       return db.business.findUnique({ where: { userId }, select: { id: true, userId: true, name: true, presence: true } });
+    },
+
+    async getBusinessById(id) {
+      return db.business.findUnique({ where: { id }, select: { id: true, userId: true, name: true, presence: true } });
     },
 
     async saveBusiness(userId, b) {

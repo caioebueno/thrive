@@ -11,6 +11,7 @@ import { startPlanRun } from "../agents/planRun.js";
 import type { PlanMessageRecord, PlanRunRecord } from "../agents/planStore.js";
 import { startBusinessLookup } from "./business.js";
 import { EntryInput } from "../journal/entry.js";
+import { openFirstDay } from "../jobs/setup.worker.js";
 import { teamEntryJson } from "../journal/json.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
@@ -258,6 +259,15 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
       const e = typeof id === "string" && id.length <= 64 ? await app.deps.journal.review(id, status, email, now()) : null;
       if (!e) throw new ApiError(404, "not_found", "We couldn't find that entry.");
       req.log.info({ team: email, action: `journal.${path}`, journalEntryId: e.id }, "team reviewed a journal entry");
+      // The first plan is what the owner waits for on "Setting up": publishing it opens the app for them.
+      if (e.status === "published" && e.kind === "first_plan") {
+        const biz = await app.deps.business.getBusinessById(e.businessId);
+        if (biz) {
+          const d = app.deps;
+          const opened = await openFirstDay({ setup: d.setup, auth: d.store, mailer: d.mailer, webUrl: d.webUrl, now, log: req.log }, biz.userId);
+          if (opened) req.log.info({ team: email, action: "journal.first_day", userId: biz.userId }, "owner's first day opened");
+        }
+      }
       return { entry: teamEntryJson(e) };
     });
   }
