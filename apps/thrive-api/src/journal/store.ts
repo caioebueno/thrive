@@ -33,6 +33,7 @@ export interface JournalEntryRecord {
   planRunId: string | null;
   reviewedBy: string | null;
   reviewedAt: Date | null;
+  holdNote: string | null;
   publishedAt: Date | null;
   createdAt: Date;
   actions: JournalActionRecord[];
@@ -54,8 +55,10 @@ export interface JournalStore {
   getEntry(id: string): Promise<JournalEntryRecord | null>;
   /** Newest date first. */
   list(businessId: string, opts: ListOptions): Promise<JournalEntryRecord[]>;
-  /** The team's decision. Returns null when there is no such entry. */
-  review(id: string, status: "published" | "held", by: string, at: Date): Promise<JournalEntryRecord | null>;
+  /** Every company's entries in one status, oldest first: the team's review list. */
+  listByStatus(status: JournalStatus, take: number): Promise<JournalEntryRecord[]>;
+  /** The team's decision, with a note when held. Returns null when there is no such entry. */
+  review(id: string, status: "published" | "held", by: string, at: Date, note?: string | null): Promise<JournalEntryRecord | null>;
   getAction(id: string): Promise<(JournalActionRecord & { businessId: string; entryStatus: JournalStatus }) | null>;
   /** Moves a waiting action to approved or skipped. Returns null when it was no longer waiting. */
   decideAction(id: string, status: "approved" | "skipped", at: Date): Promise<JournalActionRecord | null>;
@@ -85,6 +88,7 @@ function toEntry(e: EntryRow): JournalEntryRecord {
     planRunId: e.planRunId,
     reviewedBy: e.reviewedBy,
     reviewedAt: e.reviewedAt,
+    holdNote: e.holdNote,
     publishedAt: e.publishedAt,
     createdAt: e.createdAt,
     actions: e.actions.map(toAction),
@@ -151,12 +155,16 @@ export function prismaJournalStore(db: PrismaClient): JournalStore {
       });
       return rows.map(toEntry);
     },
-    async review(id, status, by, at) {
+    async listByStatus(status, take) {
+      const rows = await db.journalEntry.findMany({ where: { status }, orderBy: { createdAt: "asc" }, take, include: ENTRY_INCLUDE });
+      return rows.map(toEntry);
+    },
+    async review(id, status, by, at, note) {
       const found = await db.journalEntry.findUnique({ where: { id }, select: { id: true } });
       if (!found) return null;
       const e = await db.journalEntry.update({
         where: { id },
-        data: { status, reviewedBy: by, reviewedAt: at, publishedAt: status === "published" ? at : null },
+        data: { status, reviewedBy: by, reviewedAt: at, holdNote: status === "held" ? (note ?? null) : null, publishedAt: status === "published" ? at : null },
         include: ENTRY_INCLUDE,
       });
       return toEntry(e);

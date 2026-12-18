@@ -13,6 +13,7 @@ import { startBusinessLookup } from "./business.js";
 import { EntryInput } from "../journal/entry.js";
 import { openFirstDay } from "../jobs/setup.worker.js";
 import { teamEntryJson } from "../journal/json.js";
+import type { JournalEntryRecord } from "../journal/store.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
@@ -21,6 +22,8 @@ const HOURLY_MAX = 5;
 const PAGE_SIZE = 50;
 
 const EmailBody = z.object({ email: z.string().trim().toLowerCase().email() });
+const ReviewQuery = z.object({ status: z.enum(["draft", "held"]).default("draft") });
+const HoldBody = z.object({ note: z.string().trim().max(500).optional() });
 const CompaniesQuery = z.object({
   q: z.string().trim().max(120).optional(),
   sort: z.enum(["newest", "name", "active"]).default("newest"),
@@ -251,12 +254,46 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(201).send({ entry: teamEntryJson(saved.entry) });
   });
 
-  // The team's yes or no. Every entry needs a yes before the owner sees it.
+  /** The company an entry is for, and whether its owner is still waiting on Setting up for it. */
+  const entryCompany = async (e: JournalEntryRecord, cache = new Map<string, { user_id: string; name: string; step: string | null }>()) => {
+    let c = cache.get(e.businessId);
+    if (!c) {
+      const biz = await app.deps.business.getBusinessById(e.businessId);
+      c = { user_id: biz?.userId ?? "", name: biz?.name ?? "Unknown business", step: biz ? await app.deps.store.getStep(biz.userId) : null };
+      cache.set(e.businessId, c);
+    }
+    return {
+      ...teamEntryJson(e),
+      company: { user_id: c.user_id, name: c.name },
+      owner_waiting: e.kind === "first_plan" && e.status !== "published" && c.step === "setting_up",
+    };
+  };
+
+  // Journal to review: every company's entries waiting for a yes (or held), first plans whose owner waits first.
+  app.get("/team/journal", async (req) => {
+    requireTeam(req, roster(), READ);
+    const { status } = ReviewQuery.parse(req.query);
+    const cache = new Map();
+    const entries = await Promise.all((await app.deps.journal.listByStatus(status, 200)).map((e) => entryCompany(e, cache)));
+    entries.sort((a, b) => Number(b.owner_waiting) - Number(a.owner_waiting));
+    return { entries };
+  });
+
+  app.get("/team/journal/:id", async (req) => {
+    requireTeam(req, roster(), READ);
+    const id = (req.params as { id: string }).id;
+    const e = typeof id === "string" && id.length <= 64 ? await app.deps.journal.getEntry(id) : null;
+    if (!e) throw new ApiError(404, "not_found", "We couldn't find that entry.");
+    return { entry: await entryCompany(e) };
+  });
+
+  // The team's yes or no. Every entry needs a yes before the owner sees it. Hold takes a note for the rewrite.
   for (const [path, status] of [["publish", "published"], ["hold", "held"]] as const) {
     app.post(`/team/journal/:id/${path}`, async (req) => {
       const { email } = requireTeam(req, roster(), ADMIN);
       const id = (req.params as { id: string }).id;
-      const e = typeof id === "string" && id.length <= 64 ? await app.deps.journal.review(id, status, email, now()) : null;
+      const note = status === "held" ? (HoldBody.parse(req.body ?? {}).note || null) : null;
+      const e = typeof id === "string" && id.length <= 64 ? await app.deps.journal.review(id, status, email, now(), note) : null;
       if (!e) throw new ApiError(404, "not_found", "We couldn't find that entry.");
       req.log.info({ team: email, action: `journal.${path}`, journalEntryId: e.id }, "team reviewed a journal entry");
       // The first plan is what the owner waits for on "Setting up": publishing it opens the app for them.
@@ -268,7 +305,7 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
           if (opened) req.log.info({ team: email, action: "journal.first_day", userId: biz.userId }, "owner's first day opened");
         }
       }
-      return { entry: teamEntryJson(e) };
+      return { entry: await entryCompany(e) };
     });
   }
 

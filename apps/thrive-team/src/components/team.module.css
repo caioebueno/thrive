@@ -864,3 +864,37 @@
     align-items: flex-start;
   }
 }
+
+/* Top bar links */
+.nav {
+  flex: 1;
+  display: flex;
+  gap: 28px;
+  margin-left: 24px;
+  font-size: 14px;
+}
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-radius: 6px;
+}
+.nav a:hover {
+  color: var(--ink);
+}
+.nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.nav a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+@media (max-width: 720px) {
+  .nav {
+    display: none;
+  }
+}
