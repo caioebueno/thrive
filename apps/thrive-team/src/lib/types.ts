@@ -100,7 +100,7 @@ export interface SocialAccount {
 }
 
 export type FactValue = string | string[];
-export type FactSource = "owner" | "crawl" | "meta" | "social";
+export type FactSource = "owner" | "crawl" | "meta" | "social" | "web";
 
 export interface ProfileEntry {
   key: string;

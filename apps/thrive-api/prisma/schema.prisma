@@ -225,12 +225,14 @@ model Setup {
 }
 
 /// Where a fact or asset came from. owner: what the owner told us; crawl: read from their pages (by rules or by
-/// Claude); meta: read from Meta with their token; social: read from their public social profiles.
+/// Claude); meta: read from Meta with their token; social: read from their public social profiles; web: found on the
+/// web by the ad-plan data collector, always with the page and a quote.
 enum FactSource {
   owner
   crawl
   meta
   social
+  web
 }
 
 /// One thing we know about a business, parsed: never the page it came from. Keys are listed in src/lib/facts.ts.
