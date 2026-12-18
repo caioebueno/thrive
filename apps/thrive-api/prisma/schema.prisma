@@ -125,6 +125,7 @@ model Business {
   socialReads    SocialRead[]
   socialAccounts SocialAccount[]
   planRuns       PlanRun[]
+  journalEntries JournalEntry[]
 }
 
 model Place {
@@ -460,4 +461,77 @@ model PlanRunMessage {
   at         DateTime @default(now())
 
   @@index([runId, at])
+}
+
+enum JournalKind {
+  first_plan
+  daily
+  weekly
+}
+
+enum JournalStatus {
+  /// Written, waiting for the team
+  draft
+  /// The team approved it; the owner sees it
+  published
+  /// The team kept it from the owner
+  held
+}
+
+enum JournalActionStatus {
+  waiting
+  approved
+  skipped
+  expired
+}
+
+/// One day in the owner's journal. The agents write it; the team approves it before the owner sees it.
+model JournalEntry {
+  id          String        @id @default(cuid())
+  businessId  String
+  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  /// The business's local date the entry is for
+  date        DateTime      @db.Date
+  kind        JournalKind
+  status      JournalStatus @default(draft)
+  title       String
+  summary     String
+  /// What the page draws under the summary, in order. See src/journal/entry.ts
+  blocks      Json
+  /// The agent run that wrote it, if any
+  planRunId   String?
+  /// Team member's email who published or held it
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  actions JournalAction[]
+
+  @@unique([businessId, date])
+  @@index([businessId, status, date])
+}
+
+/// A "For you" item: something the owner approves or skips.
+model JournalAction {
+  id           String              @id @default(cuid())
+  entryId      String
+  entry        JournalEntry        @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  position     Int
+  /// new_ad, budget_move, pause_ad, replace_photo or other
+  kind         String
+  urgent       Boolean             @default(false)
+  title        String
+  reason       String
+  approveLabel String
+  skipLabel    String?
+  /// A money split or ad card drawn with it
+  preview      Json?
+  /// What Approve changes in Meta. Not shown to the owner.
+  change       Json
+  status       JournalActionStatus @default(waiting)
+  decidedAt    DateTime?
+
+  @@index([entryId, position])
 }

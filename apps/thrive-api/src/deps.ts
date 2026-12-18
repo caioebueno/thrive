@@ -13,6 +13,7 @@ import type { MetaReadQueue } from "./jobs/metaRead.worker.js";
 import type { SocialReadQueue } from "./jobs/socialRead.worker.js";
 import type { PlanRunQueue } from "./agents/planRun.js";
 import type { PlanRunStore } from "./agents/planStore.js";
+import type { JournalStore } from "./journal/store.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -50,6 +51,8 @@ export interface AppDeps {
   planRuns: PlanRunStore;
   /** Runs the ad-plan agents (BullMQ in production). */
   planRunQueue: PlanRunQueue;
+  /** The owner's journal: entries and their For you actions. */
+  journal: JournalStore;
   now?: () => Date;
 }
 

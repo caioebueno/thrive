@@ -12,6 +12,7 @@ import { budgetRoutes } from "./routes/budget.js";
 import { setupRoutes } from "./routes/setup.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { teamRoutes } from "./routes/team.js";
+import { journalRoutes } from "./routes/journal.js";
 import { teamRoster } from "./lib/access.js";
 
 export interface BuildOptions extends FastifyServerOptions {
@@ -40,6 +41,7 @@ export async function buildServer(opts: BuildOptions): Promise<FastifyInstance> 
       await v1.register(budgetRoutes);
       await v1.register(setupRoutes);
       await v1.register(settingsRoutes);
+      await v1.register(journalRoutes);
       await v1.register(teamRoutes);
     },
     { prefix: "/v1" },
@@ -113,6 +115,8 @@ async function main(): Promise<void> {
   const setup = prismaSetupStore(db);
   const { prismaPlanRunStore } = await import("./agents/planStore.js");
   const planRuns = prismaPlanRunStore(db);
+  const { prismaJournalStore } = await import("./journal/store.js");
+  const journal = prismaJournalStore(db);
   const planRunQueue = startPlanRunWorker(e.REDIS_URL, {
     runs: planRuns,
     business,
@@ -152,6 +156,7 @@ async function main(): Promise<void> {
       metaReads,
       socialReads,
       planRuns,
+      journal,
       planRunQueue,
       tokenKey: e.TOKEN_ENC_KEY,
       business,
