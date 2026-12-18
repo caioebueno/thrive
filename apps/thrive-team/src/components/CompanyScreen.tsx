@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { dateTime, money, plural, shortDate, STEP, usd } from "@/lib/format";
+import { STEPS } from "@/lib/planRun";
+import type { PlanRun } from "@/lib/types";
 import type { Asset, CompanyDetail, Fact, FactValue, PastAd, Place, ProfileEntry, Run, SocialAccount } from "@/lib/types";
 import { useTeam } from "@/lib/useTeam";
 import { AlertCircle, ChevronLeft, ExternalLink, Inbox, Spinner } from "./icons";
@@ -19,6 +21,7 @@ const SECTIONS = [
   { id: "assets", label: "Assets" },
   { id: "past-ads", label: "Past ads" },
   { id: "runs", label: "Runs" },
+  { id: "agent-runs", label: "Agent runs" },
 ] as const;
 
 /** One company: everything we gathered about it. Admins can crawl again or read Meta again. */
@@ -112,6 +115,7 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
       <Assets assets={c.assets} />
       <PastAds c={c} />
       <Runs runs={c.runs} />
+      <AgentRuns c={c} admin={admin} />
     </>
   );
 }
@@ -601,6 +605,97 @@ function Runs({ runs }: { runs: Run[] }) {
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
+  );
+}
+
+const PLAN_STATUS: Record<string, string> = {
+  queued: "Starting",
+  running: "Running",
+  waiting_owner: "Needs approval",
+  done: "Approved",
+  failed: "Stopped",
+};
+
+/** Ad-plan agent runs: each opens the run screen. Admins can start one. */
+function AgentRuns({ c, admin }: { c: CompanyDetail; admin: boolean }) {
+  const router = useRouter();
+  const [runs, setRuns] = useState<PlanRun[] | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const res = await api<{ plan_runs: PlanRun[] }>(`/v1/team/companies/${encodeURIComponent(c.user_id)}/plan-runs`);
+    if (res.ok) setRuns(res.data.plan_runs);
+  }, [c.user_id]);
+  useEffect(() => void load(), [load]);
+  const live = runs?.some((r) => r.status === "queued" || r.status === "running") ?? false;
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => void load(), 4000);
+    return () => clearInterval(timer);
+  }, [live, load]);
+
+  const start = async () => {
+    setStarting(true);
+    setNote(null);
+    const res = await api<{ plan_run_id: string }>(`/v1/team/companies/${encodeURIComponent(c.user_id)}/plan-runs`, { method: "POST" });
+    setStarting(false);
+    if (res.ok) router.push(`/plan-runs/${encodeURIComponent(res.data.plan_run_id)}`);
+    else setNote(res.error.message);
+  };
+
+  return (
+    <Section id="agent-runs" title="Agent runs" lead="Each time the agents write and review ad plans for this company. A run writes plans only; it never changes ads.">
+      {admin && c.business_id && (
+        <div className={s.runButtons}>
+          <div className={s.runButtonRow}>
+            <button type="button" className={s.secondary} disabled={starting || live} onClick={start}>
+              {starting && <Spinner />}
+              Run agents
+            </button>
+          </div>
+          {note ? (
+            <p className={s.bad} role="status">{note}</p>
+          ) : live ? (
+            <p className={s.runNote} role="status">A run is going. Open it to follow along.</p>
+          ) : null}
+        </div>
+      )}
+      {runs === null ? null : runs.length === 0 ? (
+        <Empty>No agent runs yet.</Empty>
+      ) : (
+        <div className={s.scroll}>
+          <table className={`${s.table} ${s.runs}`}>
+            <thead>
+              <tr>
+                <th scope="col" style={{ width: "24%" }}>Started</th>
+                <th scope="col" style={{ width: "34%" }}>Step</th>
+                <th scope="col" style={{ width: "14%" }} className={s.num}>Cost</th>
+                <th scope="col" style={{ width: "28%" }}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => (
+                <tr key={r.id} className={s.rowLink} onClick={() => router.push(`/plan-runs/${encodeURIComponent(r.id)}`)}>
+                  <td>
+                    <Link href={`/plan-runs/${encodeURIComponent(r.id)}`} className={s.rowName}>
+                      {dateTime(r.started_at ?? r.created_at)}
+                    </Link>
+                  </td>
+                  <td>
+                    {r.step}. {STEPS[Math.min(5, Math.max(1, r.step)) - 1]!.short}
+                  </td>
+                  <td className={s.num}>{r.cost_usd != null ? usd(r.cost_usd) : "—"}</td>
+                  <td>
+                    {PLAN_STATUS[r.status] ?? r.status}
+                    {r.status === "failed" && r.error && <span className={s.muted}> · {r.error.replace(/_/g, " ")}</span>}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
