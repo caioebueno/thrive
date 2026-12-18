@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inlinePlanRunQueue, parseScores, runPlanRun } from "../src/agents/planRun.js";
+import { cookieFrom, fakeAgentModel, fakePlan, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
+
+let t: Awaited<ReturnType<typeof testApp>>;
+
+beforeEach(async () => {
+  t = await testApp();
+});
+afterEach(async () => {
+  await t.app.close();
+});
+
+async function teamCookie(): Promise<string> {
+  await t.app.inject({ method: "POST", url: "/v1/team/auth/login", payload: { email: TEAM_EMAIL } });
+  const res = await t.app.inject({ method: "GET", url: `/v1/team/auth/verify?token=${tokenFrom(t.sent.at(-1)!.link)}` });
+  return cookieFrom(res.headers["set-cookie"]);
+}
+
+async function owner(email = "a@kitchen.com", name = "Thrive Kitchen") {
+  await t.app.inject({ method: "POST", url: "/v1/auth/signup", payload: { email } });
+  await t.app.inject({ method: "GET", url: `/v1/auth/verify?token=${tokenFrom(t.sent.at(-1)!.link)}` });
+  const user = [...t.mem.users.values()].find((u) => u.email === email)!;
+  const b = await t.biz.store.saveBusiness(user.id, { name, presence: "thrivekitchen.com", phone: null });
+  return { user, businessId: b.id };
+}
+
+/** Runs the agents with another model, straight through, and returns the run and its messages. */
+async function runWith(model: ReturnType<typeof fakeAgentModel>, businessId: string, costCapMicros?: number) {
+  const run = await t.planRuns.store.createRun(businessId, "team");
+  await runPlanRun({ runs: t.planRuns.store, business: t.biz.store, gather: (t.app.deps.gather), model: model.model, costCapMicros }, run.id);
+  return { run: (await t.planRuns.store.getRun(run.id))!, messages: await t.planRuns.store.listMessages(run.id) };
+}
+
+describe("a plan run", () => {
+  it("goes through the 5 steps, stops the bottom 2 planners and waits for the owner on the best plan", async () => {
+    const { user } = await owner();
+    const cookie = await teamCookie();
+    const start = await t.app.inject({ method: "POST", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
+    expect(start.statusCode).toBe(202);
+    await t.idle();
+
+    const res = await t.app.inject({ method: "GET", url: `/v1/team/plan-runs/${start.json().plan_run_id}`, headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    const run = res.json();
+    expect(run).toMatchObject({
+      status: "waiting_owner",
+      step: 5,
+      company: { user_id: user.id, name: "Thrive Kitchen" },
+      stopped_agents: ["planner_local", "planner_retargeting"],
+      result: { winner: { agent: "planner_content", version: 2 } },
+    });
+    // 15 agent tasks: data collector, 4 plans, 4 reviews, 2 rewrites, 4 reviews of the rewrites, at $0.01 each.
+    expect(t.agents.tasks).toHaveLength(15);
+    expect(run.cost_usd).toBeCloseTo(0.15);
+
+    const lines = run.messages.map((m: { step: number; from: string; to: string[]; attachment: string | null }) => `${m.step} ${m.from} > ${m.to.join(",")} ${m.attachment ?? ""}`.trim());
+    expect(lines).toEqual([
+      "1 coordinator > data Company brief",
+      "1 data > coordinator Facts sheet",
+      "2 coordinator > planner_promo,planner_content,planner_local,planner_retargeting Facts sheet",
+      "2 planner_promo > coordinator Plan v1",
+      "2 planner_content > coordinator Plan v1",
+      "2 planner_local > coordinator Plan v1",
+      "2 planner_retargeting > coordinator Plan v1",
+      "3 coordinator > reviewer_audience,reviewer_creative,reviewer_budget,reviewer_data 4 plans",
+      "3 reviewer_audience > coordinator Scores",
+      "3 reviewer_creative > coordinator Scores",
+      "3 reviewer_budget > coordinator Scores",
+      "3 reviewer_data > coordinator Scores",
+      "4 coordinator > planner_local,planner_retargeting",
+      "4 coordinator > planner_content Reviewer notes",
+      "4 coordinator > planner_promo Reviewer notes",
+      "4 planner_content > coordinator Plan v2",
+      "4 planner_promo > coordinator Plan v2",
+      "4 coordinator > reviewer_audience,reviewer_creative,reviewer_budget,reviewer_data 2 plans",
+      "4 reviewer_audience > coordinator Scores",
+      "4 reviewer_creative > coordinator Scores",
+      "4 reviewer_budget > coordinator Scores",
+      "4 reviewer_data > coordinator Scores",
+      "5 coordinator > owner Final plan",
+    ]);
+    expect(run.messages.at(-1).text).toBe("content v2 is ready for your approval. It scored 5.0 out of 5.");
+    expect(run.messages[13].text).toMatch(/^You're 1st with 5\.0\. Fix planner_content/);
+
+    const list = await t.app.inject({ method: "GET", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
+    expect(list.json().plan_runs).toEqual([expect.objectContaining({ id: run.id, status: "waiting_owner", messages: 23 })]);
+  });
+
+  it("gives every agent the same company brief, and the rewrite only the top 2 plans", async () => {
+    const { user } = await owner();
+    const cookie = await teamCookie();
+    await t.app.inject({ method: "POST", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
+    await t.idle();
+    const shared = new Set(t.agents.tasks.filter((x) => x.agent !== "data").map((x) => x.system.shared));
+    expect(shared.size).toBe(1);
+    expect([...shared][0]).toContain("# Thrive Kitchen");
+    expect([...shared][0]).toContain("## Data collector's notes\n- Busiest Tuesday to Thursday.");
+    const lastReview = t.agents.tasks.at(-1)!;
+    expect(lastReview.agent).toBe("reviewer_data");
+    expect([...lastReview.prompt.matchAll(/<plan id="/g)]).toHaveLength(2);
+    expect(t.agents.tasks.find((x) => x.agent === "planner_local")!.system.role).toContain("Write one ad plan for this business from one angle: place");
+  });
+
+  it("lets only the data collector save what it finds on the web", async () => {
+    const { businessId } = await owner();
+    const model = fakeAgentModel({
+      toolCalls: (task) =>
+        task.agent === "data" || task.agent === "planner_promo"
+          ? [{ name: "save_finding", input: { key: "hours", value: "11am to 10pm", confidence: "high", source_url: "https://maps.example.com/k", evidence: "Open 11am–10pm" } }]
+          : [],
+    });
+    const { run } = await runWith(model, businessId);
+    expect(run.status).toBe("waiting_owner");
+    expect(model.toolResults.map((r) => `${r.agent} ${r.isError ? "refused" : "saved"}`)).toEqual(["data saved", "planner_promo refused", "planner_promo refused"]);
+    const web = (await t.app.deps.gather.listFacts(businessId)).filter((f) => f.source === "web");
+    expect(web).toHaveLength(1);
+    // Planners plan with what the data collector found.
+    expect(model.tasks.find((x) => x.agent === "planner_promo")!.system.shared).toContain("- Hours: 11am to 10pm");
+  });
+
+  it("keeps going when a planner can't write a plan", async () => {
+    const { businessId } = await owner();
+    const model = fakeAgentModel({ answer: (task) => (task.agent === "planner_promo" && task.submit.name === "submit_plan" ? null : undefined) });
+    const { run, messages } = await runWith(model, businessId);
+    expect(run.status).toBe("waiting_owner");
+    expect(run.stoppedAgents).toEqual(["planner_promo", "planner_retargeting"]);
+    expect(messages.find((m) => m.from === "planner_promo")!.text).toBe("I couldn't write a plan.");
+  });
+
+  it("rejects a plan with missing parts", async () => {
+    const { businessId } = await owner();
+    const model = fakeAgentModel({ answer: (task) => (task.submit.name === "submit_plan" ? { ...fakePlan("x"), headline: "" } : undefined) });
+    const { run, messages } = await runWith(model, businessId);
+    expect(run).toMatchObject({ status: "failed", error: "no_plans" });
+    expect(messages.at(-1)!.text).toBe("The run stopped: no planner could write a plan.");
+  });
+
+  it("stops at its spending cap", async () => {
+    const { businessId } = await owner();
+    const { run } = await runWith(fakeAgentModel({ costMicros: 1_000_000 }), businessId, 3_000_000);
+    expect(run).toMatchObject({ status: "failed", error: "cost_cap" });
+    expect(run.costMicros).toBeGreaterThanOrEqual(3_000_000);
+  });
+
+  it("fails clearly without an AI key", async () => {
+    const { businessId } = await owner();
+    const run = await t.planRuns.store.createRun(businessId, "team");
+    const queue = inlinePlanRunQueue({ runs: t.planRuns.store, business: t.biz.store, gather: t.app.deps.gather, model: null });
+    await queue.enqueue(run.id);
+    await queue.idle();
+    expect(await t.planRuns.store.getRun(run.id)).toMatchObject({ status: "failed", error: "not_configured" });
+  });
+
+  it("needs a team session, and a business", async () => {
+    const { user } = await owner();
+    expect((await t.app.inject({ method: "POST", url: `/v1/team/companies/${user.id}/plan-runs` })).statusCode).toBe(401);
+    await t.app.inject({ method: "POST", url: "/v1/auth/signup", payload: { email: "b@x.com" } });
+    await t.app.inject({ method: "GET", url: `/v1/auth/verify?token=${tokenFrom(t.sent.at(-1)!.link)}` });
+    const noBiz = [...t.mem.users.values()].find((u) => u.email === "b@x.com")!;
+    const cookie = await teamCookie();
+    expect((await t.app.inject({ method: "POST", url: `/v1/team/companies/${noBiz.id}/plan-runs`, headers: { cookie } })).statusCode).toBe(409);
+    expect((await t.app.inject({ method: "GET", url: "/v1/team/plan-runs/nope", headers: { cookie } })).statusCode).toBe(404);
+  });
+});
+
+describe("score cards", () => {
+  it("keep only the plans asked about, with every answer, scores held to 1 to 5", () => {
+    const a = (score: number) => ({ score, reason: "r" });
+    const full = (s: number) => ({ right_people: a(s), clear_offer: a(s), budget_makes_sense: a(s), stops_the_scroll: a(s), can_measure: a(s) });
+    const cards = parseScores(
+      {
+        plans: [
+          { plan_id: "planner_promo", scores: full(9), fix: "f" },
+          { plan_id: "planner_promo", scores: full(1), fix: "dup" },
+          { plan_id: "planner_other", scores: full(3), fix: "" },
+          { plan_id: "planner_local", scores: { right_people: a(3) }, fix: "" },
+        ],
+      },
+      ["planner_promo", "planner_local"],
+    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.scores.right_people.score).toBe(5);
+  });
+});

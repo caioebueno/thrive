@@ -5,6 +5,7 @@ import { ApiError } from "../lib/errors.js";
 import { runSetup, SETUP_QUEUE, type SetupDeps, type SetupJob, type SetupQueue } from "./setup.worker.js";
 import { LOOKUP_QUEUE, runLookup, type LookupDeps, type LookupJob, type LookupQueue } from "./lookup.worker.js";
 import { SOCIAL_READ_QUEUE, runSocialRead, type SocialReadDeps, type SocialReadJob, type SocialReadQueue } from "./socialRead.worker.js";
+import { PLAN_RUN_QUEUE, runPlanRun, type PlanRunDeps, type PlanRunJob, type PlanRunQueue } from "../agents/planRun.js";
 import { META_READ_QUEUE, runMetaRead, type MetaReadDeps, type MetaReadJob, type MetaReadQueue } from "./metaRead.worker.js";
 
 /** Lookups running at once in this process. Each mostly waits on Claude and page loads. */
@@ -147,6 +148,42 @@ export function startSocialReadWorker(redisUrl: string, deps: SocialReadDeps) {
     attachLogger(log) {
       deps.log = log;
       worker.on("failed", (job, err) => log.error({ err, socialReadId: job?.data.socialReadId }, "social read job failed"));
+    },
+    async close() {
+      await worker.close();
+      await queue.close();
+      await connection.quit();
+    },
+  };
+  return api;
+}
+
+/** Plan runs on BullMQ, with the worker in the API process. Two at a time: each makes about 20 model calls. */
+export function startPlanRunWorker(redisUrl: string, deps: PlanRunDeps) {
+  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const queue = new Queue<PlanRunJob>(PLAN_RUN_QUEUE, { connection });
+  const worker = new Worker<PlanRunJob>(PLAN_RUN_QUEUE, async (job) => runPlanRun(deps, job.data.planRunId), {
+    connection,
+    concurrency: 2,
+    // A run takes several minutes: 13 agents, some of them searching the web.
+    lockDuration: 30 * 60_000,
+  });
+  const api: PlanRunQueue & { close(): Promise<void>; attachLogger(log: FastifyBaseLogger): void } = {
+    async enqueue(planRunId) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ApiError(503, "queue_unavailable", "Couldn’t start the run. Try again in a minute.")), 5000);
+      });
+      try {
+        // runPlanRun records its own failures, so BullMQ never retries it (a retry would pay for every agent again).
+        await Promise.race([queue.add("plan-run", { planRunId }, { jobId: planRunId, removeOnComplete: 1000, removeOnFail: 1000 }), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    attachLogger(log) {
+      deps.log = log;
+      worker.on("failed", (job, err) => log.error({ err, planRunId: job?.data.planRunId }, "plan run job failed"));
     },
     async close() {
       await worker.close();

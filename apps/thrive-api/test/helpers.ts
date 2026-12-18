@@ -18,6 +18,10 @@ import type { FactReader, FactReaderInput } from "../src/lib/factReader.js";
 import type { MetaAdDetail, MetaAdMonth, MetaPixel } from "../src/lib/meta.js";
 import { inlineMetaReadQueue, startMetaRead } from "../src/jobs/metaRead.worker.js";
 import { inlineSocialReadQueue, startSocialRead } from "../src/jobs/socialRead.worker.js";
+import { inlinePlanRunQueue } from "../src/agents/planRun.js";
+import type { PlanMessageRecord, PlanRunRecord, PlanRunStore } from "../src/agents/planStore.js";
+import { emptyUsage, type AgentModel, type AgentTask } from "../src/agents/runner.js";
+import { runTool } from "../src/agents/tools.js";
 import type { ReadOptions, SocialSource } from "../src/lib/scrapeCreators.js";
 import { ScrapeError } from "../src/lib/scrapeCreators.js";
 import { accountKey, type SocialAccountRef, type SocialProfile } from "../src/lib/social.js";
@@ -647,6 +651,107 @@ export function fakeFactReader() {
   return { reader, state };
 }
 
+/** In-memory PlanRunStore. */
+export function memoryPlanRunStore(biz: ReturnType<typeof memoryBusinessStore>, clock: () => Date) {
+  const runs = new Map<string, Omit<PlanRunRecord, "userId">>();
+  const messages = new Map<string, PlanMessageRecord[]>();
+  let seq = 0;
+  const withUser = (r: Omit<PlanRunRecord, "userId">): PlanRunRecord => ({
+    ...r,
+    stoppedAgents: [...r.stoppedAgents],
+    userId: [...biz.businesses.values()].find((b) => b.id === r.businessId)?.userId ?? "",
+  });
+  const store: PlanRunStore = {
+    async createRun(businessId, trigger) {
+      const r = {
+        id: `run${++seq}`, businessId, status: "queued" as const, step: 1, trigger, stoppedAgents: [], result: null, usage: null,
+        costMicros: null, error: null, startedAt: null, finishedAt: null, createdAt: clock(),
+      };
+      runs.set(r.id, r);
+      return withUser(r);
+    },
+    async getRun(id) {
+      const r = runs.get(id);
+      return r ? withUser(r) : null;
+    },
+    async latestRun(businessId) {
+      const r = [...runs.values()].filter((x) => x.businessId === businessId).at(-1);
+      return r ? withUser(r) : null;
+    },
+    async listRuns(businessId, take) {
+      return [...runs.values()].filter((x) => x.businessId === businessId).reverse().slice(0, take)
+        .map((r) => ({ ...withUser(r), messageCount: messages.get(r.id)?.length ?? 0 }));
+    },
+    async updateRun(id, patch) {
+      const r = runs.get(id);
+      if (r) Object.assign(r, patch);
+    },
+    async addMessage(runId, m) {
+      const rec: PlanMessageRecord = { id: `msg${++seq}`, step: m.step, from: m.from, to: m.to, text: m.text, attachment: m.attachment ?? null, data: m.data ?? null, at: clock() };
+      messages.set(runId, [...(messages.get(runId) ?? []), rec]);
+      return rec;
+    },
+    async listMessages(runId) {
+      return [...(messages.get(runId) ?? [])];
+    },
+  };
+  return { store, runs, messages };
+}
+
+/** A plan as a planner would hand it in. */
+export function fakePlan(title: string, over: Record<string, unknown> = {}) {
+  return {
+    title, goal: "Orders", audience: "People within 3 miles", offer: "2-for-1 tacos", format: "photo", idea: `Show ${title}.`,
+    headline: title, primary_text: "Fresh tacos tonight.", call_to_action: "Order now", asset_ids: [], weekly_budget: "$150",
+    budget_split: "Tue to Thu evenings", measure: "Purchase events", why: ["Past ad 'Taco Tuesday' cost $8.57 per result"], risks: [], ...over,
+  };
+}
+
+/**
+ * A stand-in for Claude. By default every agent hands in good work; reviewers rate planners by `ranking`, best first.
+ * `answer` can replace what any agent hands in (return undefined to keep the default). Tool calls go through the
+ * real tool runner, so access rules apply.
+ */
+export function fakeAgentModel(opts: {
+  ranking?: string[];
+  answer?: (task: AgentTask) => unknown;
+  toolCalls?: (task: AgentTask) => { name: string; input: unknown }[];
+  costMicros?: number;
+} = {}) {
+  const ranking = opts.ranking ?? ["planner_content", "planner_promo", "planner_local", "planner_retargeting"];
+  const tasks: AgentTask[] = [];
+  const toolResults: { agent: string; name: string; isError: boolean; content: string }[] = [];
+  const model: AgentModel = {
+    async work(task) {
+      tasks.push(task);
+      for (const c of opts.toolCalls?.(task) ?? []) {
+        const r = await runTool(task.ctx, c.name, c.input);
+        toolResults.push({ agent: task.agent, name: c.name, ...r });
+      }
+      const custom = opts.answer?.(task);
+      let output: unknown = custom;
+      if (custom === undefined) {
+        if (task.submit.name === "submit_facts_note") output = { summary: ["Busiest Tuesday to Thursday."], filled: [], still_unknown: ["prices"] };
+        else if (task.submit.name === "submit_plan") {
+          const v2 = task.prompt.includes("Rewrite it");
+          output = fakePlan(`${task.agent.replace("planner_", "")}${v2 ? " v2" : ""}`);
+        } else {
+          const ids = [...task.prompt.matchAll(/<plan id="([a-z_]+)"/g)].map((m) => m[1]!);
+          output = {
+            plans: ids.map((id) => {
+              const score = 5 - Math.max(0, ranking.indexOf(id));
+              const a = { score, reason: `${id} reason` };
+              return { plan_id: id, scores: { right_people: a, clear_offer: a, budget_makes_sense: a, stops_the_scroll: a, can_measure: a }, fix: `Fix ${id}` };
+            }),
+          };
+        }
+      }
+      return { output, usage: { ...emptyUsage(), turns: 1, input_tokens: 1000, output_tokens: 100 }, costMicros: opts.costMicros ?? 10_000, error: output ? null : "no_answer" };
+    },
+  };
+  return { model, tasks, toolResults };
+}
+
 export const TEAM_EMAIL = "staff@thrive.com";
 
 export async function testApp(
@@ -667,6 +772,9 @@ export async function testApp(
   const metaReads = inlineMetaReadQueue({ gather: gather.store, auth: mem.store, business: biz.store, meta: meta.client, tokenKey: TOKEN_KEY, now: clock });
   const social = fakeSocialSource();
   const socialReads = inlineSocialReadQueue({ gather: gather.store, business: biz.store, source: social.source, themes: null, now: clock });
+  const planRuns = memoryPlanRunStore(biz, clock);
+  const agents = fakeAgentModel();
+  const planRunQueue = inlinePlanRunQueue({ runs: planRuns.store, business: biz.store, gather: gather.store, model: agents.model, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
     auth: mem.store,
@@ -711,6 +819,8 @@ export async function testApp(
       gather: gather.store,
       metaReads,
       socialReads,
+      planRuns: planRuns.store,
+      planRunQueue,
       ...depOverrides,
     },
   });
@@ -726,7 +836,10 @@ export async function testApp(
       await setupQueue.idle();
       await metaReads.idle();
       await socialReads.idle();
+      await planRunQueue.idle();
     },
+    planRuns,
+    agents,
     setup: setup.rows,
     gather,
     factReader: facts.state,

@@ -7,6 +7,8 @@ import { buildProfile, ownerFacts, type FactRecord } from "../lib/facts.js";
 import type { AssetRecord, MetaReadRecord, PastAdRow, SocialAccountRow, SocialReadRecord } from "../lib/gather.js";
 import { startMetaRead } from "../jobs/metaRead.worker.js";
 import { startSocialRead } from "../jobs/socialRead.worker.js";
+import { startPlanRun } from "../agents/planRun.js";
+import type { PlanMessageRecord, PlanRunRecord } from "../agents/planStore.js";
 import { startBusinessLookup } from "./business.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
@@ -208,6 +210,40 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     req.log.info({ team: email, action: "company.read_social", userId: c.userId, socialReadId: id }, "team started a social read");
     return reply.status(202).send({ social_read_id: id });
   });
+
+  /** Run the ad-plan agents for this company. Writes plans only; never touches ads. Spends AI credits. Admin only. */
+  app.post("/team/companies/:id/plan-runs", async (req, reply) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    if (!c.businessId) throw new ApiError(409, "no_business", "This owner hasn’t told us about a business yet.");
+    const id = await startPlanRun(app.deps.planRuns, app.deps.planRunQueue, c.businessId, "team");
+    req.log.info({ team: email, action: "company.plan_run", userId: c.userId, planRunId: id }, "team started a plan run");
+    return reply.status(202).send({ plan_run_id: id });
+  });
+
+  app.get("/team/companies/:id/plan-runs", async (req) => {
+    requireTeam(req, roster(), READ);
+    const c = await company(req);
+    const runs = c.businessId ? await app.deps.planRuns.listRuns(c.businessId, 50) : [];
+    return { plan_runs: runs.map((r) => ({ ...planRunJson(r), messages: r.messageCount })) };
+  });
+
+  // The run screen polls this while the run is live.
+  app.get("/team/plan-runs/:id", async (req) => {
+    const { email } = requireTeam(req, roster(), READ);
+    const id = (req.params as { id: string }).id;
+    const r = typeof id === "string" && id.length <= 64 ? await app.deps.planRuns.getRun(id) : null;
+    if (!r) throw new ApiError(404, "not_found", "We couldn't find that run.");
+    const [messages, business] = await Promise.all([app.deps.planRuns.listMessages(r.id), app.deps.business.getBusiness(r.userId)]);
+    req.log.info({ team: email, action: "plan_run.view", planRunId: r.id }, "team opened a plan run");
+    return {
+      ...planRunJson(r),
+      company: { user_id: r.userId, name: business?.name ?? null },
+      stopped_agents: r.stoppedAgents,
+      result: r.result ?? null,
+      messages: messages.map(messageJson),
+    };
+  });
 };
 
 function rowJson(r: CompanyRow) {
@@ -390,4 +426,22 @@ function detailJson(c: CompanyDetail, g: Gathered) {
     })),
     runs: [...crawlRuns, ...metaRuns, ...socialRuns].sort((a, b) => b.created_at.localeCompare(a.created_at)),
   };
+}
+
+function planRunJson(r: PlanRunRecord) {
+  return {
+    id: r.id,
+    status: r.status,
+    step: r.step,
+    trigger: r.trigger,
+    error: r.error,
+    created_at: r.createdAt.toISOString(),
+    started_at: r.startedAt?.toISOString() ?? null,
+    finished_at: r.finishedAt?.toISOString() ?? null,
+    cost_usd: r.costMicros != null ? r.costMicros / 1e6 : null,
+  };
+}
+
+function messageJson(m: PlanMessageRecord) {
+  return { id: m.id, step: m.step, from: m.from, to: m.to, text: m.text, attachment: m.attachment, data: m.data ?? null, at: m.at.toISOString() };
 }
