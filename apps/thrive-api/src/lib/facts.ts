@@ -1,7 +1,7 @@
 // What we know about a business, as facts: one key, one value, how sure we are and where it came from.
 // The catalog below is the list of keys. It is general on purpose: it fits a café, a plumber, a shop or a coach.
 
-export type FactSourceName = "owner" | "crawl" | "meta";
+export type FactSourceName = "owner" | "crawl" | "meta" | "social";
 export type FactConfidence = "low" | "medium" | "high";
 /** A string, or a short list of strings for list keys. */
 export type FactValue = string | string[];
@@ -17,8 +17,8 @@ export interface FactDef {
 
 export const FACT_KEYS: FactDef[] = [
   { key: "business.name", about: "The name customers know the business by", from: ["owner", "crawl"] },
-  { key: "business.category", about: "What kind of business it is, in a few words (e.g. bakery, dental clinic, online clothing shop)", from: ["crawl", "meta"] },
-  { key: "business.description", about: "One or two sentences on what the business does, in its own words", from: ["crawl"] },
+  { key: "business.category", about: "What kind of business it is, in a few words (e.g. bakery, dental clinic, online clothing shop)", from: ["crawl", "meta", "social"] },
+  { key: "business.description", about: "One or two sentences on what the business does, in its own words", from: ["crawl", "social"] },
   { key: "business.found_online", about: "Where the owner said people find them online", from: ["owner"] },
   { key: "offer.main", about: "The main products or services it sells", list: true, from: ["crawl"] },
   { key: "offer.prices", about: "Prices shown, as 'item: price' (e.g. 'Classic box: $29')", list: true, from: ["crawl"] },
@@ -30,7 +30,14 @@ export const FACT_KEYS: FactDef[] = [
   { key: "contact.phone", about: "Phone numbers customers can call", list: true, from: ["owner", "crawl"] },
   { key: "contact.email", about: "Email addresses for customers", list: true, from: ["crawl"] },
   { key: "web.domains", about: "Website domains of the business", list: true, from: ["crawl"] },
-  { key: "social.handles", about: "Social media handles of the business", list: true, from: ["crawl"] },
+  { key: "social.handles", about: "Social media handles of the business", list: true, from: ["crawl", "social"] },
+  { key: "social.accounts", about: "Every public social account we read, with its link", list: true, from: ["social"] },
+  { key: "social.followers", about: "Followers on each account", list: true, from: ["social"] },
+  { key: "social.top_content", about: "Their posts people reacted to most in the last year, with counts and links", list: true, from: ["social"] },
+  { key: "social.posting_rhythm", about: "How often each account posts, and when it last did", list: true, from: ["social"] },
+  { key: "social.engagement_rate", about: "Reactions per post as a share of followers, per account", list: true, from: ["social"] },
+  { key: "social.formats", about: "Which formats (reels, photos, videos, carousels) get the most reactions", list: true, from: ["social"] },
+  { key: "social.themes", about: "What their posts are about and how they say it, and what the best ones have in common", list: true, from: ["social"] },
   { key: "brand.voice", about: "How it talks to customers: tone and typical words (e.g. warm, playful, uses first names)", from: ["crawl"] },
   { key: "brand.selling_points", about: "What it says makes it different (e.g. family-run since 1998, same-day delivery)", list: true, from: ["crawl"] },
   { key: "proof.reviews", about: "Ratings or review counts it shows (e.g. 4.8 stars from 320 Google reviews)", list: true, from: ["crawl"] },

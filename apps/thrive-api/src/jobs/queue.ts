@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { ApiError } from "../lib/errors.js";
 import { runSetup, SETUP_QUEUE, type SetupDeps, type SetupJob, type SetupQueue } from "./setup.worker.js";
 import { LOOKUP_QUEUE, runLookup, type LookupDeps, type LookupJob, type LookupQueue } from "./lookup.worker.js";
+import { SOCIAL_READ_QUEUE, runSocialRead, type SocialReadDeps, type SocialReadJob, type SocialReadQueue } from "./socialRead.worker.js";
 import { META_READ_QUEUE, runMetaRead, type MetaReadDeps, type MetaReadJob, type MetaReadQueue } from "./metaRead.worker.js";
 
 /** Lookups running at once in this process. Each mostly waits on Claude and page loads. */
@@ -111,6 +112,41 @@ export function startMetaReadWorker(redisUrl: string, deps: MetaReadDeps) {
     attachLogger(log) {
       deps.log = log;
       worker.on("failed", (job, err) => log.error({ err, metaReadId: job?.data.metaReadId }, "meta read job failed"));
+    },
+    async close() {
+      await worker.close();
+      await queue.close();
+      await connection.quit();
+    },
+  };
+  return api;
+}
+
+/** Social reads on BullMQ, with the worker in the API process. Two at a time: each pages through many posts. */
+export function startSocialReadWorker(redisUrl: string, deps: SocialReadDeps) {
+  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const queue = new Queue<SocialReadJob>(SOCIAL_READ_QUEUE, { connection });
+  const worker = new Worker<SocialReadJob>(SOCIAL_READ_QUEUE, async (job) => runSocialRead(deps, job.data.socialReadId), {
+    connection,
+    concurrency: 2,
+    lockDuration: 20 * 60_000,
+  });
+  const api: SocialReadQueue & { close(): Promise<void>; attachLogger(log: FastifyBaseLogger): void } = {
+    async enqueue(socialReadId) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ApiError(503, "queue_unavailable", "Couldn’t start the social read. Try again in a minute.")), 5000);
+      });
+      try {
+        // runSocialRead records its own failures, so BullMQ never retries it (a retry would spend credits again).
+        await Promise.race([queue.add("social-read", { socialReadId }, { jobId: socialReadId, removeOnComplete: 1000, removeOnFail: 1000 }), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    attachLogger(log) {
+      deps.log = log;
+      worker.on("failed", (job, err) => log.error({ err, socialReadId: job?.data.socialReadId }, "social read job failed"));
     },
     async close() {
       await worker.close();

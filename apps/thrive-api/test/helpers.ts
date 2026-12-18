@@ -17,6 +17,11 @@ import type { FactInput, FactRecord } from "../src/lib/facts.js";
 import type { FactReader, FactReaderInput } from "../src/lib/factReader.js";
 import type { MetaAdDetail, MetaAdMonth, MetaPixel } from "../src/lib/meta.js";
 import { inlineMetaReadQueue, startMetaRead } from "../src/jobs/metaRead.worker.js";
+import { inlineSocialReadQueue, startSocialRead } from "../src/jobs/socialRead.worker.js";
+import type { ReadOptions, SocialSource } from "../src/lib/scrapeCreators.js";
+import { ScrapeError } from "../src/lib/scrapeCreators.js";
+import { accountKey, type SocialAccountRef, type SocialProfile } from "../src/lib/social.js";
+import type { SocialAccountRow, SocialReadRecord } from "../src/lib/gather.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -492,6 +497,8 @@ export function memoryGatherStore(biz: ReturnType<typeof memoryBusinessStore>, c
   const assets = new Map<string, AssetRecord & { businessId: string }>();
   const reads = new Map<string, Omit<MetaReadRecord, "userId">>();
   const pastAds = new Map<string, PastAdRow[]>();
+  const socialReads = new Map<string, SocialReadRecord>();
+  const socialAccounts = new Map<string, SocialAccountRow[]>();
   let seq = 0;
   const userOf = (businessId: string) => [...biz.businesses.values()].find((b) => b.id === businessId)?.userId ?? "";
   const withUser = (r: Omit<MetaReadRecord, "userId">): MetaReadRecord => ({ ...r, userId: userOf(r.businessId) });
@@ -553,8 +560,72 @@ export function memoryGatherStore(biz: ReturnType<typeof memoryBusinessStore>, c
     async listPastAds(businessId) {
       return [...(pastAds.get(businessId) ?? [])].sort((a, b) => b.month.getTime() - a.month.getTime());
     },
+    async createSocialRead(businessId, trigger) {
+      const r: SocialReadRecord = {
+        id: `social${++seq}`, businessId, status: "queued", trigger, accounts: null, posts: null, credits: null,
+        stoppedBy: null, error: null, startedAt: null, finishedAt: null, createdAt: clock(),
+      };
+      socialReads.set(r.id, r);
+      return { ...r };
+    },
+    async getSocialRead(id) {
+      const r = socialReads.get(id);
+      return r ? { ...r } : null;
+    },
+    async latestSocialRead(businessId) {
+      const r = [...socialReads.values()].filter((x) => x.businessId === businessId).at(-1);
+      return r ? { ...r } : null;
+    },
+    async listSocialReads(businessId, take) {
+      return [...socialReads.values()].filter((x) => x.businessId === businessId).reverse().slice(0, take).map((r) => ({ ...r }));
+    },
+    async updateSocialRead(id, patch) {
+      const r = socialReads.get(id);
+      if (r) Object.assign(r, patch);
+    },
+    async replaceSocialAccounts(businessId, _id, rows) {
+      socialAccounts.set(businessId, rows.map((r) => ({ ...r })));
+    },
+    async listSocialAccounts(businessId) {
+      return [...(socialAccounts.get(businessId) ?? [])].sort((a, b) => a.network.localeCompare(b.network) || a.handle.localeCompare(b.handle));
+    },
   };
-  return { store, facts, assets, reads, pastAds };
+  return { store, facts, assets, reads, pastAds, socialReads, socialAccounts };
+}
+
+/**
+ * Social source that answers from profiles the test sets, by account. Unknown accounts don't exist.
+ * Each read costs 1 credit plus 1 per page of 10 posts.
+ */
+export function fakeSocialSource() {
+  const state = {
+    profiles: new Map<string, Omit<SocialProfile, keyof SocialAccountRef>>(),
+    reads: [] as string[],
+    errors: new Map<string, ScrapeError>(),
+  };
+  const source: SocialSource = {
+    async read(ref, opts: ReadOptions) {
+      state.reads.push(accountKey(ref));
+      const err = state.errors.get(accountKey(ref));
+      if (err) throw err;
+      const p = state.profiles.get(accountKey(ref));
+      opts.budget.spend(1);
+      if (!p) return null;
+      const posts = p.posts.filter((x) => x.at >= opts.since);
+      const out: typeof posts = [];
+      let capped = false;
+      for (let i = 0; i < posts.length && out.length < opts.maxPosts; i += 10) {
+        if (opts.budget.left() < 1) {
+          capped = true;
+          break;
+        }
+        opts.budget.spend(1);
+        out.push(...posts.slice(i, i + 10));
+      }
+      return { profile: { ...ref, ...p, posts: out.slice(0, opts.maxPosts) }, capped };
+    },
+  };
+  return { source, state };
 }
 
 /** Fact reader that returns what the test sets, and records the pages it was given. */
@@ -594,6 +665,8 @@ export async function testApp(
   const gather = memoryGatherStore(biz, clock);
   const facts = fakeFactReader();
   const metaReads = inlineMetaReadQueue({ gather: gather.store, auth: mem.store, business: biz.store, meta: meta.client, tokenKey: TOKEN_KEY, now: clock });
+  const social = fakeSocialSource();
+  const socialReads = inlineSocialReadQueue({ gather: gather.store, business: biz.store, source: social.source, themes: null, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
     auth: mem.store,
@@ -615,6 +688,7 @@ export async function testApp(
     searcher: searcherOverride === undefined ? search.searcher : searcherOverride,
     gather: gather.store,
     reader: facts.reader,
+    afterLookup: async (businessId) => void (await startSocialRead(gather.store, socialReads, businessId, "lookup")),
   });
   const app = await buildServer({
     sessionSecret: SECRET,
@@ -636,6 +710,7 @@ export async function testApp(
       team: memoryTeamStore(mem, biz, clock, gather),
       gather: gather.store,
       metaReads,
+      socialReads,
       ...depOverrides,
     },
   });
@@ -650,11 +725,14 @@ export async function testApp(
       await queue.idle();
       await setupQueue.idle();
       await metaReads.idle();
+      await socialReads.idle();
     },
     setup: setup.rows,
     gather,
     factReader: facts.state,
     metaReadIds: metaReads.ids,
+    social: social.state,
+    socialReadIds: socialReads.ids,
     setupJobs: setupQueue.jobs,
     sent: mail.sent,
     readyEmails: mail.ready,

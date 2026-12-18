@@ -50,6 +50,8 @@ export interface LookupDeps {
   gather?: GatherStore;
   /** Claude reading their own pages for facts. null: only facts the crawl proves by itself. */
   reader?: FactReader | null;
+  /** Called once a lookup has saved its places and facts, e.g. to read the social accounts it found. */
+  afterLookup?: (businessId: string) => Promise<void>;
 }
 
 /** Time the facts step may take after the places are shown. */
@@ -231,6 +233,9 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
         costMicros: usage ? costMicros(usage) : 0,
         crawl: { ...graph(), facts: step.facts, assets: step.assets, facts_skipped: step.skipped },
       });
+    }
+    if (deps.afterLookup && total > 0) {
+      await deps.afterLookup(business.id).catch((err) => log?.warn({ err, lookupId }, "lookup: follow-up didn’t start"));
     }
   } catch (err) {
     log?.error({ err, lookupId }, "lookup failed");

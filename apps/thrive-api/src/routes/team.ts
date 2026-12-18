@@ -4,8 +4,9 @@ import { randomToken, sha256 } from "../lib/crypto.js";
 import { ApiError } from "../lib/errors.js";
 import { canResetData, findMember, type TeamRole } from "../lib/access.js";
 import { buildProfile, ownerFacts, type FactRecord } from "../lib/facts.js";
-import type { AssetRecord, MetaReadRecord, PastAdRow } from "../lib/gather.js";
+import type { AssetRecord, MetaReadRecord, PastAdRow, SocialAccountRow, SocialReadRecord } from "../lib/gather.js";
 import { startMetaRead } from "../jobs/metaRead.worker.js";
+import { startSocialRead } from "../jobs/socialRead.worker.js";
 import { startBusinessLookup } from "./business.js";
 import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
 
@@ -163,10 +164,17 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     const c = await company(req);
     req.log.info({ team: email, action: "company.view", userId: c.userId }, "team opened a company");
     const g = app.deps.gather;
-    const [facts, assets, pastAds, reads] = c.businessId
-      ? await Promise.all([g.listFacts(c.businessId), g.listAssets(c.businessId), g.listPastAds(c.businessId), g.listMetaReads(c.businessId, 50)])
-      : [[], [], [], []];
-    return detailJson(c, { facts, assets, pastAds, reads });
+    const [facts, assets, pastAds, reads, socialReads, socialAccounts] = c.businessId
+      ? await Promise.all([
+          g.listFacts(c.businessId),
+          g.listAssets(c.businessId),
+          g.listPastAds(c.businessId),
+          g.listMetaReads(c.businessId, 50),
+          g.listSocialReads(c.businessId, 50),
+          g.listSocialAccounts(c.businessId),
+        ])
+      : [[], [], [], [], [], []];
+    return detailJson(c, { facts, assets, pastAds, reads, socialReads, socialAccounts });
   });
 
   /** Crawl again: a new lookup of the business, with the owner's daily limit. Admin only. */
@@ -189,6 +197,16 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     const id = await startMetaRead(app.deps.gather, app.deps.metaReads, c.businessId, "team");
     req.log.info({ team: email, action: "company.read_meta", userId: c.userId, metaReadId: id }, "team started a Meta read");
     return reply.status(202).send({ meta_read_id: id });
+  });
+
+  /** Read social again: every public social account found, in depth. Spends scraping credits. Admin only. */
+  app.post("/team/companies/:id/read-social", async (req, reply) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    if (!c.businessId) throw new ApiError(409, "no_business", "This owner hasn’t told us about a business yet.");
+    const id = await startSocialRead(app.deps.gather, app.deps.socialReads, c.businessId, "team");
+    req.log.info({ team: email, action: "company.read_social", userId: c.userId, socialReadId: id }, "team started a social read");
+    return reply.status(202).send({ social_read_id: id });
   });
 };
 
@@ -213,7 +231,12 @@ interface Gathered {
   assets: AssetRecord[];
   pastAds: PastAdRow[];
   reads: MetaReadRecord[];
+  socialReads: SocialReadRecord[];
+  socialAccounts: SocialAccountRow[];
 }
+
+/** What a ScrapeCreators credit costs, roughly, for the runs table. */
+const USD_PER_CREDIT = 0.0015;
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 const month = (d: Date) => d.toISOString().slice(0, 7);
@@ -301,6 +324,21 @@ function detailJson(c: CompanyDetail, g: Gathered) {
     stopped_by: r.stoppedBy,
     error: r.error,
   }));
+  const socialRuns = g.socialReads.map((r) => ({
+    id: r.id,
+    type: "social" as const,
+    status: r.status,
+    trigger: r.trigger,
+    created_at: r.createdAt.toISOString(),
+    started_at: iso(r.startedAt),
+    finished_at: iso(r.finishedAt),
+    cost_usd: r.credits != null ? Math.round(r.credits * USD_PER_CREDIT * 100) / 100 : null,
+    credits: r.credits,
+    accounts: r.accounts,
+    posts: r.posts,
+    stopped_by: r.stoppedBy,
+    error: r.error,
+  }));
   const spend = new Map<string, number>();
   for (const r of g.pastAds) spend.set(r.currency, (spend.get(r.currency) ?? 0) + r.spendCents);
   return {
@@ -338,6 +376,18 @@ function detailJson(c: CompanyDetail, g: Gathered) {
       spend: [...spend.entries()].map(([currency, cents]) => ({ currency, cents })),
       last_read_at: iso(g.reads.find((r) => r.status === "done")?.finishedAt ?? null),
     },
-    runs: [...crawlRuns, ...metaRuns].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    social_accounts: g.socialAccounts.map((a) => ({
+      network: a.network,
+      handle: a.handle,
+      url: a.url,
+      name: a.name,
+      bio: a.bio,
+      followers: a.followers,
+      posts_count: a.postsCount,
+      posts_read: a.postsRead,
+      found_from: a.foundFrom,
+      status: a.status,
+    })),
+    runs: [...crawlRuns, ...metaRuns, ...socialRuns].sort((a, b) => b.created_at.localeCompare(a.created_at)),
   };
 }

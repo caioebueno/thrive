@@ -76,52 +76,54 @@ model MagicLink {
 }
 
 model MetaConnection {
-  id             String    @id @default(cuid())
-  userId         String    @unique
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  metaUserId     String
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metaUserId        String
   /// AES-256-GCM encrypted long-lived user token (see src/lib/crypto.ts)
-  accessTokenEnc String
-  tokenExpiresAt DateTime?
-  scopes         String[]
-  adAccountId    String?
-  adAccountName  String?
+  accessTokenEnc    String
+  tokenExpiresAt    DateTime?
+  scopes            String[]
+  adAccountId       String?
+  adAccountName     String?
   /// ISO 4217 code of the chosen ad account; budgets are in this currency
   adAccountCurrency String?
-  pageId         String?
-  pageName       String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  pageId            String?
+  pageName          String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Business {
-  id          String   @id @default(cuid())
-  userId      String   @unique
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  phone       String?
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  phone             String?
   /// What the owner typed in "How do people find you online?": a link, @handle or phone number
-  presence    String?
+  presence          String?
   /// Free text the owner typed in "What did we miss?"
-  userNotes   String?
+  userNotes         String?
   /// Not used: the budget step saves a weekly amount (weeklyBudgetCents)
-  dailyBudgetCents Int?
+  dailyBudgetCents  Int?
   /// The most Thrive spends a week, in the minor unit of `currency` (cents for USD)
   weeklyBudgetCents Int?
   /// ISO 4217, copied from the ad account when the budget is saved
-  currency    String   @default("USD")
-  budgetSavedAt DateTime?
+  currency          String    @default("USD")
+  budgetSavedAt     DateTime?
   /// Idempotency-Key of the PUT /v1/budget that saved it, so a double tap replays instead of failing
-  budgetRequestKey String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  budgetRequestKey  String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  places    Place[]
-  lookups   Lookup[]
-  facts     Fact[]
-  assets    Asset[]
-  metaReads MetaRead[]
-  pastAds   PastAd[]
+  places         Place[]
+  lookups        Lookup[]
+  facts          Fact[]
+  assets         Asset[]
+  metaReads      MetaRead[]
+  pastAds        PastAd[]
+  socialReads    SocialRead[]
+  socialAccounts SocialAccount[]
 }
 
 model Place {
@@ -152,26 +154,26 @@ model Place {
 }
 
 model Lookup {
-  id          String       @id @default(cuid())
-  businessId  String
-  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  status      LookupStatus @default(queued)
-  attempt     Int          @default(1)
-  query       String
+  id         String       @id @default(cuid())
+  businessId String
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     LookupStatus @default(queued)
+  attempt    Int          @default(1)
+  query      String
   /// "What did we miss?" text this attempt searched with
-  hint        String?
+  hint       String?
   /// Progress lines for "Looking you up": [{key, label, state}]
-  checks      Json?
+  checks     Json?
   /// Tokens and searches used, for cost tracking
-  usage       Json?
+  usage      Json?
   /// Measured cost of this lookup in millionths of a dollar
-  costMicros  Int?
+  costMicros Int?
   /// The crawl: each clue followed, where it came from and what it found, for debugging
-  crawl       Json?
-  error       String?
-  startedAt   DateTime?
-  finishedAt  DateTime?
-  createdAt   DateTime     @default(now())
+  crawl      Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime     @default(now())
 
   @@index([businessId, createdAt])
 }
@@ -223,34 +225,36 @@ model Setup {
 }
 
 /// Where a fact or asset came from. owner: what the owner told us; crawl: read from their pages (by rules or by
-/// Claude); meta: read from Meta with their token.
+/// Claude); meta: read from Meta with their token; social: read from their public social profiles.
 enum FactSource {
   owner
   crawl
   meta
+  social
 }
 
 /// One thing we know about a business, parsed: never the page it came from. Keys are listed in src/lib/facts.ts.
 /// A newer value for the same key and source replaces the old one (replacedAt set); old rows are kept as history.
 model Fact {
-  id         String     @id @default(cuid())
-  businessId String
-  business   Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  id           String     @id @default(cuid())
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
   /// e.g. offer.main, area.served, tracking.pixel
-  key        String
+  key          String
   /// A string, or a list of strings for list keys
-  value      Json
-  confidence Confidence @default(medium)
-  source     FactSource
+  value        Json
+  confidence   Confidence @default(medium)
+  source       FactSource
   /// The page or Graph object it was read from
-  sourceUrl  String?
+  sourceUrl    String?
   /// A short quote backing it up, at most 200 characters
-  evidence   String?
+  evidence     String?
   /// The lookup (crawl) or Meta read that found it
-  lookupId   String?
-  metaReadId String?
-  observedAt DateTime   @default(now())
-  replacedAt DateTime?
+  lookupId     String?
+  metaReadId   String?
+  socialReadId String?
+  observedAt   DateTime   @default(now())
+  replacedAt   DateTime?
 
   @@index([businessId, key])
 }
@@ -263,19 +267,20 @@ enum AssetKind {
 
 /// A photo, video or logo of the business, stored as a link to where it lives online. The file isn't copied.
 model Asset {
-  id          String     @id @default(cuid())
-  businessId  String
-  business    Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  kind        AssetKind
-  url         String
+  id           String     @id @default(cuid())
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  kind         AssetKind
+  url          String
   /// The page it was found on
-  pageUrl     String?
+  pageUrl      String?
   /// Alt text or caption, when there is one
-  description String?
-  source      FactSource
-  lookupId    String?
-  metaReadId  String?
-  createdAt   DateTime   @default(now())
+  description  String?
+  source       FactSource
+  lookupId     String?
+  metaReadId   String?
+  socialReadId String?
+  createdAt    DateTime   @default(now())
 
   @@unique([businessId, url])
 }
@@ -345,5 +350,53 @@ model PastAd {
   createdAt       DateTime @default(now())
 
   @@unique([businessId, adId, month])
+  @@index([businessId])
+}
+
+/// One read of the business's public social profiles through the scraping service: every account the lookup found,
+/// plus accounts those profiles link to, with their posts. Only parsed facts and links are kept.
+model SocialRead {
+  id         String         @id @default(cuid())
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     MetaReadStatus @default(queued)
+  /// lookup (after a lookup finished) or team (Read social again)
+  trigger    String
+  accounts   Int?
+  posts      Int?
+  /// Scraping service credits used
+  credits    Int?
+  /// credit_cap when the read stopped at its cap; no_accounts when there was nothing to read
+  stoppedBy  String?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+/// A social account of the business, as last read. Replaced as a whole on each social read.
+model SocialAccount {
+  id           String   @id @default(cuid())
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  socialReadId String
+  /// instagram, facebook, tiktok, youtube, linkedin, pinterest, threads or x
+  network      String
+  handle       String
+  url          String
+  name         String?
+  /// At most 300 characters
+  bio          String?
+  followers    Int?
+  postsCount   Int?
+  postsRead    Int      @default(0)
+  /// places (found by the lookup) or "linked from <network>"
+  foundFrom    String
+  /// read, not_found or failed
+  status       String
+  createdAt    DateTime @default(now())
+
   @@index([businessId])
 }
