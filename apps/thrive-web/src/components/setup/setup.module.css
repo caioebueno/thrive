@@ -904,3 +904,10 @@ button.outline {
   align-self: center;
   font-size: 14px;
 }
+
+/* CSS modules rename keyframes per file, so the global "spin" in globals.css doesn't reach this file. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
