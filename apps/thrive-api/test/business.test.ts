@@ -243,11 +243,22 @@ describe("POST /v1/business", () => {
 
 describe("GET /v1/business", () => {
   it("returns what was typed and the latest lookup, to resume", async () => {
-    expect((await req("GET", "/v1/business")).json()).toEqual({ business: null, lookup_id: null });
+    expect((await req("GET", "/v1/business")).json()).toEqual({ business: null, lookup_id: null, identify: null });
     const { id } = await lookUp("Ana Cakes", "anacakes.com");
     expect((await req("GET", "/v1/business")).json()).toEqual({
-      business: { name: "Ana Cakes", presence: "anacakes.com" },
+      business: {
+        name: "Ana Cakes",
+        presence: "anacakes.com",
+        description: null,
+        city: null,
+        category: null,
+        website: null,
+        logo_url: null,
+        link: null,
+        identified: false,
+      },
       lookup_id: id,
+      identify: null,
     });
   });
 });

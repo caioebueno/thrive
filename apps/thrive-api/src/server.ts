@@ -59,7 +59,7 @@ async function main(): Promise<void> {
   const { prismaBusinessStore } = await import("./lib/businessStore.js");
   const { safeFetcher } = await import("./lib/safeFetch.js");
   const { claudeSearcher } = await import("./lib/placeSearch.js");
-  const { startLookupWorker, startSetupWorker, startMetaReadWorker, startSocialReadWorker, startPlanRunWorker } = await import("./jobs/queue.js");
+  const { startIdentifyWorker, startLookupWorker, startSetupWorker, startMetaReadWorker, startSocialReadWorker, startPlanRunWorker } = await import("./jobs/queue.js");
   const { startSocialRead, DEFAULT_SOCIAL_LIMITS } = await import("./jobs/socialRead.worker.js");
   const { scrapeCreatorsSource } = await import("./lib/scrapeCreators.js");
   const { claudeSocialThemes } = await import("./lib/socialThemes.js");
@@ -74,6 +74,7 @@ async function main(): Promise<void> {
   const fetchPage = safeFetcher();
   const gather = prismaGatherStore(db);
   let searcher = null;
+  let identifier = null;
   let reader = null;
   let themes = null;
   let agentModel = null;
@@ -81,6 +82,8 @@ async function main(): Promise<void> {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const anthropic = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
     searcher = claudeSearcher(anthropic);
+    const { claudeIdentifier } = await import("./lib/identify.js");
+    identifier = claudeIdentifier(anthropic);
     reader = claudeFactReader(anthropic);
     themes = claudeSocialThemes(anthropic);
     const { claudeAgentModel } = await import("./agents/runner.js");
@@ -105,6 +108,7 @@ async function main(): Promise<void> {
     // Social accounts it found are read in depth next, when the scraper is set up.
     afterLookup: e.SCRAPECREATORS_API_KEY ? async (businessId) => void (await startSocialRead(gather, socialReads, businessId, "lookup")) : undefined,
   });
+  const identifies = startIdentifyWorker(e.REDIS_URL, { store: business, fetchPage, identifier });
   const store = prismaStore(db);
   const mailer = e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null;
   const metaClient =
@@ -174,6 +178,7 @@ async function main(): Promise<void> {
       tokenKey: e.TOKEN_ENC_KEY,
       business,
       lookups,
+      identifies,
       fetchPage,
       meta:
         metaClient && e.META_APP_ID && e.META_CONFIG_ID
@@ -187,12 +192,14 @@ async function main(): Promise<void> {
     },
   });
   lookups.attachLogger(app.log);
+  identifies.attachLogger(app.log);
   setups.attachLogger(app.log);
   metaReads.attachLogger(app.log);
   socialReads.attachLogger(app.log);
   planRunQueue.attachLogger(app.log);
   app.addHook("onClose", async () => {
     await lookups.close();
+    await identifies.close();
     await setups.close();
     await metaReads.close();
     await socialReads.close();

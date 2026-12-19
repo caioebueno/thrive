@@ -1,16 +1,21 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { DEFAULT_LABEL, platformFor, siteLabel, type Candidate, socialCandidate } from "../lib/channels.js";
-import type { BusinessRecord, PlaceRecord } from "../lib/businessStore.js";
+import type { BusinessRecord, IdentifyRecord, IdentityRecord, PlaceRecord } from "../lib/businessStore.js";
+import { candidateJson, shortLink } from "../lib/identify.js";
 import { ApiError } from "../lib/errors.js";
 import { requireStep, type Step } from "../lib/onboarding.js";
 import { parsePhone, parseUrl } from "../lib/presence.js";
 import { requireUserId } from "../lib/session.js";
 import { initialChecks } from "../jobs/lookup.worker.js";
 import { normalizePresence } from "../lib/presence.js";
-import { AddPlaceBody, BusinessBody, CheckPlacesBody, HintBody, LookupParams, SupportRequestBody } from "../schemas.js";
+import { AddPlaceBody, BusinessBody, CheckPlacesBody, ConfirmIdentifyBody, HintBody, IdentifyBody, LookupParams, SupportRequestBody } from "../schemas.js";
 
 /** Lookups allowed per business per day. Each one runs paid web searches. */
 export const LOOKUPS_PER_DAY = 6;
+/** "Find your business" searches allowed per owner per day. */
+export const IDENTIFIES_PER_DAY = 6;
+/** Searches an owner gets on "Find your business" before only "Get help from Thrive" is left. */
+export const IDENTIFY_TRIES = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const businessRoutes: FastifyPluginAsync = async (app) => {
@@ -32,12 +37,101 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
 
   const startLookup = (b: BusinessRecord, hint: string | null) => startBusinessLookup(app, b, hint);
 
-  /** What "Your business" needs to resume: what they typed and the latest lookup. */
+  /** What "Your business" needs to resume: who they are (once confirmed), their latest search and lookup. */
   app.get("/business", async (req) => {
     const userId = requireUserId(req);
-    const b = await biz.getBusiness(userId);
+    const [b, identity, identify] = await Promise.all([biz.getBusiness(userId), biz.getIdentity(userId), biz.latestIdentify(userId)]);
     const latest = b ? await biz.latestLookup(b.id) : null;
-    return { business: b ? { name: b.name, presence: b.presence } : null, lookup_id: latest?.id ?? null };
+    // A lookup from before the business was (re)confirmed was for another business.
+    const current = latest && (!identity?.identifiedAt || latest.createdAt >= identity.identifiedAt) ? latest : null;
+    return {
+      business: b && identity ? { ...identityJson(identity), presence: b.presence } : null,
+      lookup_id: current?.id ?? null,
+      identify: identify ? identifySummary(identify) : null,
+    };
+  });
+
+  app.post("/business/identify", { config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req, reply) => {
+    const { userId, step } = await stepOf(req);
+    requireStep(step, "business");
+    const body = IdentifyBody.parse(req.body);
+    const latest = await biz.latestIdentify(userId);
+    if (latest && (latest.status === "queued" || latest.status === "running")) {
+      throw new ApiError(409, "identify_running", "We’re still looking. Give it a moment.", undefined, { identify_id: latest.id });
+    }
+    if ((await biz.identifiesSince(userId, new Date(now().getTime() - DAY_MS))) >= IDENTIFIES_PER_DAY) {
+      throw new ApiError(429, "too_many_searches", "That’s a lot of searches for one day. Get help from Thrive, or try again tomorrow.");
+    }
+    const identity = await biz.getIdentity(userId);
+    // Tries count from the last confirmed business; a search that failed on our side doesn't use one.
+    const fresh = !latest || (identity?.identifiedAt && latest.createdAt <= identity.identifiedAt);
+    const attempt = fresh ? 1 : latest!.status === "failed" ? latest!.attempt : latest!.attempt + 1;
+    if (attempt > IDENTIFY_TRIES) {
+      throw new ApiError(409, "no_tries_left", "We couldn’t find your business. Someone from Thrive can help you finish.");
+    }
+    const row = await biz.createIdentify(userId, { name: body.name, description: body.description, city: body.city, attempt });
+    await app.deps.identifies.enqueue(row.id);
+    return reply.status(202).send({ identify_id: row.id });
+  });
+
+  async function identifyOf(userId: string, id: string): Promise<IdentifyRecord> {
+    const row = await biz.getIdentify(id);
+    if (!row || row.userId !== userId) throw new ApiError(404, "not_found", "We couldn’t find that search.");
+    return row;
+  }
+
+  app.get("/business/identify/:id", async (req) => {
+    const userId = requireUserId(req);
+    const { id } = LookupParams.parse(req.params);
+    const row = await identifyOf(userId, id);
+    const running = row.status === "queued" || row.status === "running";
+    return {
+      ...identifySummary(row),
+      name: row.name,
+      description: row.description,
+      city: row.city,
+      candidates: running ? [] : row.candidates.map(candidateJson),
+    };
+  });
+
+  app.post("/business/identify/:id/confirm", async (req) => {
+    const { userId, step } = await stepOf(req);
+    requireStep(step, "business");
+    const { id } = LookupParams.parse(req.params);
+    const { candidate_id } = ConfirmIdentifyBody.parse(req.body);
+    const row = await identifyOf(userId, id);
+    const c = row.status === "done" ? row.candidates.find((x) => x.id === candidate_id) : undefined;
+    if (!c) throw new ApiError(409, "not_a_match", "That match isn’t available any more. Search again.");
+    const b = await biz.saveIdentity(userId, {
+      name: c.name,
+      description: row.description,
+      city: c.city ?? row.city,
+      category: c.category,
+      website: c.website,
+      phone: c.phone,
+      logoUrl: c.logo_url,
+      socials: { instagram: c.instagram, facebook: c.facebook, maps_url: c.maps_url },
+      at: now(),
+    });
+    await biz.updateIdentify(row.id, { chosenId: c.id });
+    if (c.logo_url) {
+      // The ad agents use it as the Page image. Never fails the confirm.
+      await app.deps.gather
+        .addAssets(b.id, "web", {}, [{ kind: "logo", url: c.logo_url, pageUrl: c.website, description: `${c.name} logo` }])
+        .catch((err) => req.log.warn({ err }, "identify: logo not saved"));
+    }
+    const identity = await biz.getIdentity(userId);
+    return { business: identityJson(identity!) };
+  });
+
+  app.post("/business/identify/:id/reject", async (req) => {
+    const { userId, step } = await stepOf(req);
+    requireStep(step, "business");
+    const { id } = LookupParams.parse(req.params);
+    const row = await identifyOf(userId, id);
+    if (row.status !== "done") throw new ApiError(409, "not_a_match", "There’s nothing to turn down in this search.");
+    if (!row.rejectedAt) await biz.updateIdentify(row.id, { rejectedAt: now() });
+    return identifySummary({ ...row, rejectedAt: row.rejectedAt ?? now() });
   });
 
   app.post("/business", { config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (req, reply) => {
@@ -45,12 +139,14 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     requireStep(step, "business");
     const body = BusinessBody.parse(req.body);
     const current = await biz.getBusiness(userId);
+    const name = body.name ?? current?.name;
+    if (!name) throw new ApiError(409, "no_business", "Find your business first.");
     const latest = current ? await biz.latestLookup(current.id) : null;
     if (latest && (latest.status === "queued" || latest.status === "running")) {
       throw new ApiError(409, "lookup_running", "We’re still looking. Give it a moment.", undefined, { lookup_id: latest.id });
     }
     const phone = parsePhone(body.presence);
-    const b = await biz.saveBusiness(userId, { name: body.name, presence: body.presence, phone: phone?.e164 ?? null });
+    const b = await biz.saveBusiness(userId, { name, presence: body.presence, phone: phone?.e164 ?? (await biz.getIdentity(userId))?.phone ?? null });
     const lookupId = await startLookup(b, null);
     return reply.status(202).send({ lookup_id: lookupId });
   });
@@ -120,6 +216,23 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     const body = SupportRequestBody.parse(req.body);
     const me = await store.findMe(userId);
     if (!me) throw new ApiError(401, "not_signed_in", "Log in to continue.");
+    if (body.reason === "business_not_found" || body.reason === "no_sales_channel") {
+      // "Let's set this up together": Thrive calls or texts them, so name and phone are required.
+      if (!body.name) throw new ApiError(422, "invalid", "Enter your name.", "name");
+      const phone = body.phone ? parsePhone(body.phone) : null;
+      if (!phone) throw new ApiError(422, "invalid", body.phone ? "Enter a phone number we can call, like (973) 555-0142." : "Enter your phone number.", "phone");
+      const { id } = await biz.createSupportRequest({
+        userId,
+        name: body.name,
+        reason: body.reason,
+        channel: "phone",
+        contact: phone.e164,
+        note: body.note,
+        step,
+      });
+      req.log.info({ supportRequestId: id, reason: body.reason }, "support request created");
+      return reply.status(201).send({ id, phone: phone.display });
+    }
     const { id } = await biz.createSupportRequest({
       userId,
       reason: body.reason,
@@ -132,6 +245,33 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     return reply.status(201).send({ id, email: me.email });
   });
 };
+
+/** Where a "Find your business" search stands, and whether another search is allowed. */
+function identifySummary(r: IdentifyRecord) {
+  const running = r.status === "queued" || r.status === "running";
+  return {
+    id: r.id,
+    status: running ? ("running" as const) : r.status,
+    attempt: r.attempt,
+    rejected: r.rejectedAt !== null,
+    /** False after the last try missed: only "Get help from Thrive" is left. */
+    can_search_again: r.status === "failed" || r.attempt < IDENTIFY_TRIES,
+  };
+}
+
+/** The confirmed business as the app shows it: card on "How do people buy from you?" and Settings. */
+export function identityJson(i: IdentityRecord) {
+  return {
+    name: i.name,
+    description: i.description,
+    city: i.city,
+    category: i.category,
+    website: i.website,
+    logo_url: i.logoUrl,
+    link: shortLink(i.website ?? i.socials?.instagram ?? i.socials?.facebook ?? null),
+    identified: i.identifiedAt !== null,
+  };
+}
 
 /** Starts a paid lookup for the business, within the daily limit. Returns its id. */
 export async function startBusinessLookup(app: FastifyInstance, b: BusinessRecord, hint: string | null): Promise<string> {
@@ -148,8 +288,9 @@ export async function startBusinessLookup(app: FastifyInstance, b: BusinessRecor
   const lookup = await biz.createLookup(b.id, {
     query: [b.name, b.presence].filter(Boolean).join(" · "),
     hint,
-    attempt: (latest?.attempt ?? 0) + 1,
-    checks: initialChecks(presence.type === "url"),
+    // Tries count again from 1 for a newly confirmed business.
+    attempt: latest && (!b.identifiedAt || latest.createdAt >= b.identifiedAt) ? latest.attempt + 1 : 1,
+    checks: initialChecks(presence.type === "url" || !!b.website),
   });
   await app.deps.lookups.enqueue(lookup.id);
   return lookup.id;

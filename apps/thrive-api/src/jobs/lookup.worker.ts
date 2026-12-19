@@ -9,6 +9,7 @@ import {
   mentionsBusiness,
   placeKey,
   siteLabel,
+  socialCandidate,
   socialProfile,
   type Candidate,
 } from "../lib/channels.js";
@@ -117,6 +118,15 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
     } else if (presence.type === "handle") {
       seed(state, "handle", presence.handle);
     }
+    // The business confirmed on "Find your business": its website is read, and its profiles count as theirs.
+    if (business.website && presence.type !== "url") {
+      await set("website", "running");
+      seed(state, "url", business.website);
+    }
+    for (const url of [business.socials?.instagram, business.socials?.facebook]) {
+      const profile = url ? socialCandidate(url, "input", "high") : null;
+      if (profile) state.places.push(profile);
+    }
     // The first search round gets the typed value itself, so it isn't searched again as a clue.
     state.frontier.take(["handle", "phone"], 2);
 
@@ -152,7 +162,7 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
           {
             name: business.name,
             presence: presenceText(presence),
-            website: state.places.find((p) => p.kind === "website")?.url,
+            website: state.places.find((p) => p.kind === "website")?.url ?? business.website ?? undefined,
             known: [
               ...existing.map((p) => ({ kind: p.kind, name: p.name, url: p.url ?? undefined, phone: p.phone ?? undefined })),
               ...dedupe(state.places).filter((c) => !existingKeys.has(placeKey(c))),

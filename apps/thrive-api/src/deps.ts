@@ -4,6 +4,7 @@ import type { AuthStore } from "./lib/store.js";
 import type { BusinessStore } from "./lib/businessStore.js";
 import type { PageFetcher } from "./lib/safeFetch.js";
 import type { LookupQueue } from "./jobs/lookup.worker.js";
+import type { IdentifyQueue } from "./jobs/identify.worker.js";
 import type { SetupQueue } from "./jobs/setup.worker.js";
 import type { SetupStore } from "./lib/setupStore.js";
 import type { DeployEnv, TeamMember } from "./lib/access.js";
@@ -29,6 +30,8 @@ export interface AppDeps {
   business: BusinessStore;
   /** Runs business lookups (BullMQ in production). */
   lookups: LookupQueue;
+  /** Runs "Find your business" searches (BullMQ in production). */
+  identifies: IdentifyQueue;
   /** Loads pages owners paste in "Add a place", refusing private addresses. */
   fetchPage: PageFetcher;
   setup: SetupStore;

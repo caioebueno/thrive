@@ -58,6 +58,7 @@ model User {
   magicLinks      MagicLink[]
   metaConnection  MetaConnection?
   business        Business?
+  identifies      BusinessIdentify[]
   supportRequests SupportRequest[]
   setup           Setup?
 }
@@ -104,6 +105,20 @@ model Business {
   presence          String?
   /// Free text the owner typed in "What did we miss?"
   userNotes         String?
+  /// "What do you do?" as the owner typed it, e.g. "Mexican restaurant"
+  description       String?
+  /// City the owner typed, or the confirmed match's city
+  city              String?
+  /// From the confirmed match, e.g. "Mexican restaurant"
+  category          String?
+  /// The confirmed match's website
+  website           String?
+  /// The confirmed match's logo, or null: the app then shows the first letter on a tile
+  logoUrl           String?
+  /// The confirmed match's profiles and listings: { instagram, facebook, maps_url }
+  socials           Json?
+  /// When the owner said "Yes, that's us". Null: step 2 starts at "Find your business"
+  identifiedAt      DateTime?
   /// Not used: the budget step saves a weekly amount (weeklyBudgetCents)
   dailyBudgetCents  Int?
   /// The most Thrive spends a week, in the minor unit of `currency` (cents for USD)
@@ -188,8 +203,10 @@ model SupportRequest {
   /// Phone number in E.164 (whatsapp/sms/phone) or an email address
   contact   String
   note      String?
-  /// Why they asked, e.g. no_online_presence
+  /// Why they asked: business_not_found, no_sales_channel or no_online_presence
   reason    String?
+  /// The name they gave on "Let's set this up together"
+  name      String?
   /// Step the user was on when they asked for help
   step      Step
   handledAt DateTime?
@@ -536,4 +553,33 @@ model JournalAction {
   decidedAt    DateTime?
 
   @@index([entryId, position])
+}
+
+/// One "Find your business" search: what the owner typed and the matches Claude found online.
+model BusinessIdentify {
+  id          String       @id @default(cuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  /// "What do you do?"
+  description String
+  city        String?
+  /// 1 for the first search, 2 for the next. After 2 misses the owner can only ask Thrive for help.
+  attempt     Int          @default(1)
+  status      LookupStatus @default(queued)
+  /// Up to 3 matches: [{ id, name, category, city, website, instagram, facebook, phone, maps_url, logo_url, confidence, evidence }]
+  candidates  Json?
+  /// The match the owner confirmed
+  chosenId    String?
+  /// When the owner said "No, search again" or "None of these"
+  rejectedAt  DateTime?
+  /// Tokens and searches used, for cost tracking
+  usage       Json?
+  costMicros  Int?
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([userId, createdAt])
 }

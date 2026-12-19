@@ -3,6 +3,7 @@ import { Redis } from "ioredis";
 import type { FastifyBaseLogger } from "fastify";
 import { ApiError } from "../lib/errors.js";
 import { runSetup, SETUP_QUEUE, type SetupDeps, type SetupJob, type SetupQueue } from "./setup.worker.js";
+import { IDENTIFY_QUEUE, runIdentify, type IdentifyDeps, type IdentifyJob, type IdentifyQueue } from "./identify.worker.js";
 import { LOOKUP_QUEUE, runLookup, type LookupDeps, type LookupJob, type LookupQueue } from "./lookup.worker.js";
 import { SOCIAL_READ_QUEUE, runSocialRead, type SocialReadDeps, type SocialReadJob, type SocialReadQueue } from "./socialRead.worker.js";
 import { PLAN_RUN_QUEUE, runPlanRun, type PlanRunDeps, type PlanRunJob, type PlanRunQueue } from "../agents/planRun.js";
@@ -43,6 +44,46 @@ export function startLookupWorker(redisUrl: string, deps: LookupDeps) {
     attachLogger(log) {
       deps.log = log;
       worker.on("failed", (job, err) => log.error({ err, lookupId: job?.data.lookupId }, "lookup job failed"));
+    },
+    async close() {
+      await worker.close();
+      await queue.close();
+      await connection.quit();
+    },
+  };
+  return api;
+}
+
+/** "Find your business" searches on BullMQ, with their worker in the API process like lookups. */
+export function startIdentifyWorker(redisUrl: string, deps: IdentifyDeps) {
+  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const queue = new Queue<IdentifyJob>(IDENTIFY_QUEUE, { connection });
+  const worker = new Worker<IdentifyJob>(IDENTIFY_QUEUE, async (job) => runIdentify(deps, job.data.identifyId), {
+    connection,
+    concurrency: CONCURRENCY,
+    lockDuration: 2 * 60_000,
+  });
+  const api: IdentifyQueue & { close(): Promise<void>; attachLogger(log: FastifyBaseLogger): void } = {
+    async enqueue(identifyId) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ApiError(503, "queue_unavailable", "We couldn’t start looking you up. Try again in a minute.")),
+          5000,
+        );
+      });
+      try {
+        await Promise.race([
+          queue.add("identify", { identifyId }, { jobId: identifyId, attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 }),
+          timeout,
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    attachLogger(log) {
+      deps.log = log;
+      worker.on("failed", (job, err) => log.error({ err, identifyId: job?.data.identifyId }, "identify job failed"));
     },
     async close() {
       await worker.close();

@@ -6,7 +6,7 @@ import s from "./setup.module.css";
 
 const STEPS = [
   { title: "Connect Facebook", sub: "Where your ads will run" },
-  { title: "Your business", sub: "We look you up online" },
+  { title: "Your business", sub: "We find you online" },
   { title: "Set a budget", sub: "The most you’ll spend a week" },
 ];
 

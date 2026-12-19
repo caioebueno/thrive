@@ -7,6 +7,7 @@ Monorepo for Thrive (pnpm workspaces + Turborepo).
 - `apps/thrive-api` — Fastify + Prisma API for the onboarding flow (auth, Facebook connect, business lookup, budget, setup).
 - `apps/thrive-web` — Next.js (App Router) web app, empty for now. Runs on :3000, API on :3001. Deployed on Vercel (project `thrive-web`, root `apps/thrive-web`) at https://thrive-web-alpha.vercel.app; pushes to `main` deploy to production, other branches get previews.
 - `apps/thrive-team` — Next.js app for Thrive staff: team sign-in, the list of companies and one company's stored data. Read-only. Runs on :3002 and forwards `/api/*` to thrive-api (`API_URL`), so its session cookie is first-party. thrive-api needs `TEAM_ADMIN_EMAIL` (the one staff email that may sign in) and `TEAM_WEB_URL` (this app's address, used in sign-in links).
+- `apps/thrive-site` — Next.js marketing site (home and pricing), fully static. Runs on :3003. Meant for Vercel project `thrive-site` (root `apps/thrive-site`) at https://thriveowners.com. "Log in" and "Get my ads running" go to `NEXT_PUBLIC_APP_URL` (defaults to https://staging.thriveowners.com).
 - `packages/` — shared packages (none yet).
 
 ## Getting started
