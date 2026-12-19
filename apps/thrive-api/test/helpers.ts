@@ -6,7 +6,17 @@ import type { Step } from "../src/lib/onboarding.js";
 import type { MetaAdAccount, MetaClient, MetaPage } from "../src/lib/meta.js";
 import type { AuthStore, ConnectionRecord, LinkRecord, MeRecord } from "../src/lib/store.js";
 import { buildServer } from "../src/server.js";
-import type { BudgetRecord, BusinessRecord, BusinessStore, LookupRecord, PlaceRecord } from "../src/lib/businessStore.js";
+import type {
+  BudgetRecord,
+  BusinessRecord,
+  BusinessStore,
+  IdentifyRecord,
+  IdentityRecord,
+  LookupRecord,
+  PlaceRecord,
+} from "../src/lib/businessStore.js";
+import { inlineIdentifyQueue } from "../src/jobs/identify.worker.js";
+import type { BusinessIdentifier, IdentifyInput, ReportedBusiness } from "../src/lib/identify.js";
 import type { Candidate } from "../src/lib/channels.js";
 import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
@@ -208,8 +218,11 @@ export function memoryBusinessStore(clock: () => Date) {
   const businesses = new Map<string, BusinessRecord>();
   const lookups = new Map<string, LookupRecord & { usage?: unknown; crawl?: unknown; costMicros?: number; error?: string | null }>();
   const places = new Map<string, (PlaceRecord & { businessId: string })[]>();
-  const support: { userId: string; reason: string; contact: string }[] = [];
+  const support: { userId: string; reason: string; contact: string; channel: string; name?: string }[] = [];
   const budgets = new Map<string, BudgetRecord>();
+  /** Identity fields by user id, for businesses that have them. */
+  const identities = new Map<string, Omit<IdentityRecord, "name">>();
+  const identifies = new Map<string, IdentifyRecord & { usage?: unknown; costMicros?: number; error?: string | null }>();
   let seq = 0;
   const byBusiness = (id: string) => places.get(id) ?? places.set(id, []).get(id)!;
   const store: BusinessStore = {
@@ -221,10 +234,65 @@ export function memoryBusinessStore(clock: () => Date) {
     },
     async saveBusiness(userId, b) {
       const prev = businesses.get(userId);
-      const next = { id: prev?.id ?? `b${++seq}`, userId, name: b.name, presence: b.presence };
+      const next = { ...prev, id: prev?.id ?? `b${++seq}`, userId, name: b.name, presence: b.presence };
       if (prev && (prev.name !== b.name || prev.presence !== b.presence)) places.set(prev.id, []);
       businesses.set(userId, next);
       return next;
+    },
+    async getIdentity(userId) {
+      const b = businesses.get(userId);
+      if (!b) return null;
+      const i = identities.get(userId);
+      return {
+        name: b.name,
+        description: i?.description ?? null,
+        city: i?.city ?? null,
+        category: i?.category ?? null,
+        website: i?.website ?? null,
+        phone: i?.phone ?? null,
+        logoUrl: i?.logoUrl ?? null,
+        socials: i?.socials ?? null,
+        identifiedAt: i?.identifiedAt ?? null,
+      };
+    },
+    async saveIdentity(userId, i) {
+      const prev = businesses.get(userId);
+      const next: BusinessRecord = {
+        id: prev?.id ?? `b${++seq}`,
+        userId,
+        name: i.name,
+        presence: prev?.presence ?? null,
+        website: i.website,
+        socials: i.socials,
+        identifiedAt: i.at,
+      };
+      if (prev && prev.name !== i.name) places.set(prev.id, []);
+      businesses.set(userId, next);
+      const { at, name: _n, ...rest } = i;
+      identities.set(userId, { ...rest, identifiedAt: at });
+      return { ...next };
+    },
+    async createIdentify(userId, i) {
+      const row = { id: `id${++seq}`, userId, ...i, status: "queued" as const, candidates: [], chosenId: null, rejectedAt: null, createdAt: clock() };
+      identifies.set(row.id, row);
+      return structuredClone(row);
+    },
+    async getIdentify(id) {
+      const r = identifies.get(id);
+      return r ? structuredClone(r) : null;
+    },
+    async latestIdentify(userId) {
+      const all = [...identifies.values()].filter((r) => r.userId === userId);
+      return all.length ? structuredClone(all.at(-1)!) : null;
+    },
+    async recentIdentifies(userId, limit) {
+      return [...identifies.values()].filter((r) => r.userId === userId).reverse().slice(0, limit).map((r) => structuredClone(r));
+    },
+    async identifiesSince(userId, since) {
+      return [...identifies.values()].filter((r) => r.userId === userId && r.createdAt >= since).length;
+    },
+    async updateIdentify(id, patch) {
+      Object.assign(identifies.get(id)!, structuredClone(patch));
     },
     async createLookup(businessId, l) {
       const userId = [...businesses.values()].find((b) => b.id === businessId)!.userId;
@@ -307,7 +375,7 @@ export function memoryBusinessStore(clock: () => Date) {
       budgets.set(userId, { weeklyCents: b.weeklyCents, currency: b.currency, requestKey: b.requestKey });
     },
   };
-  return { store, businesses, lookups, places, support, budgets };
+  return { store, businesses, lookups, places, support, budgets, identities, identifies };
 }
 
 /** In-memory SetupStore with the same rules as the Prisma one. */
@@ -371,6 +439,45 @@ export const usage = (over: Partial<SearchUsage> = {}): SearchUsage => ({
   rounds: 1,
   refused: false,
   fallback_used: false,
+  ...over,
+});
+
+/** "Find your business" search that returns whatever the test sets, and records what it was asked. */
+export function fakeIdentifier() {
+  const state = {
+    /** What each search reports, in order; the last one repeats. */
+    results: [[]] as ReportedBusiness[][],
+    error: null as Error | null,
+    hold: null as Promise<void> | null,
+    inputs: [] as IdentifyInput[],
+  };
+  const identifier: BusinessIdentifier = {
+    async identify(input) {
+      state.inputs.push(structuredClone(input));
+      if (state.hold) await state.hold;
+      if (state.error) throw state.error;
+      const next = state.results.length > 1 ? state.results.shift()! : state.results[0]!;
+      return { businesses: structuredClone(next), usage: usage({ web_search_requests: 3 }) };
+    },
+  };
+  return { identifier, state };
+}
+
+/** A match as Claude would report it: Rosa's Kitchen in Newark, seen on its website and Google. */
+export const reported = (over: Partial<ReportedBusiness> = {}): ReportedBusiness => ({
+  name: "Rosa’s Kitchen",
+  category: "Mexican restaurant",
+  city: "Newark, NJ",
+  address: "12 Ferry St, Newark, NJ",
+  website: "https://rosaskitchen.com/",
+  instagram: "https://www.instagram.com/rosaskitchennj",
+  facebook: null,
+  phone: "+19735550142",
+  maps_url: null,
+  evidence: [
+    { source: "website", url: "https://rosaskitchen.com/", matched: ["name", "city"] },
+    { source: "google", url: null, matched: ["name", "city", "website"] },
+  ],
   ...over,
 });
 
@@ -848,6 +955,7 @@ export async function testApp(
   const biz = memoryBusinessStore(clock);
   const web = fakeWeb();
   const search = fakeSearcher();
+  const ident = fakeIdentifier();
   const { searcher: searcherOverride, createPausedCampaign = false, ...depOverrides } = overrides;
   const setup = memorySetupStore();
   const gather = memoryGatherStore(biz, clock);
@@ -892,9 +1000,15 @@ export async function testApp(
     reader: facts.reader,
     afterLookup: async (businessId) => void (await startSocialRead(gather.store, socialReads, businessId, "lookup")),
   });
+  const identifyQueue = inlineIdentifyQueue({
+    store: overrides.business ?? biz.store,
+    fetchPage: overrides.fetchPage ?? web.fetchPage,
+    identifier: ident.identifier,
+  });
   const app = await buildServer({
     sessionSecret: SECRET,
     deps: {
+      identifies: identifyQueue,
       store: mem.store,
       mailer: mail.mailer,
       webUrl: WEB,
@@ -925,8 +1039,10 @@ export async function testApp(
     biz,
     web,
     search: search.state,
+    identify: ident.state,
     /** Waits for lookups and setups started so far to finish. */
     idle: async () => {
+      await identifyQueue.idle();
       await queue.idle();
       await setupQueue.idle();
       await metaReads.idle();

@@ -15,6 +15,74 @@ export interface BusinessRecord {
   userId: string;
   name: string;
   presence: string | null;
+  /** The confirmed match's website, from "Find your business". Seeds "where you sell". */
+  website?: string | null;
+  /** Instagram and Facebook profile links of the confirmed match. */
+  socials?: BusinessSocials | null;
+  /** Set once the owner confirmed which business is theirs. */
+  identifiedAt?: Date | null;
+}
+
+export interface BusinessSocials {
+  instagram: string | null;
+  facebook: string | null;
+  maps_url: string | null;
+}
+
+/** What "Find your business" shows about the owner's business once it is confirmed. */
+export interface IdentityRecord {
+  name: string;
+  description: string | null;
+  city: string | null;
+  category: string | null;
+  website: string | null;
+  phone: string | null;
+  logoUrl: string | null;
+  socials: BusinessSocials | null;
+  identifiedAt: Date | null;
+}
+
+/** One match from "Find your business". */
+export interface IdentifyCandidate {
+  id: string;
+  name: string;
+  category: string | null;
+  city: string | null;
+  website: string | null;
+  /** Profile links, not handles. */
+  instagram: string | null;
+  facebook: string | null;
+  phone: string | null;
+  maps_url: string | null;
+  logo_url: string | null;
+  confidence: Confidence;
+  evidence: { source: string; matched: string[] }[];
+}
+
+export interface IdentifyRecord {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  city: string | null;
+  attempt: number;
+  status: LookupStatus;
+  candidates: IdentifyCandidate[];
+  chosenId: string | null;
+  rejectedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface IdentifyPatch {
+  status?: LookupStatus;
+  candidates?: IdentifyCandidate[];
+  chosenId?: string | null;
+  rejectedAt?: Date | null;
+  usage?: unknown;
+  costMicros?: number;
+  error?: string | null;
+  startedAt?: Date;
+  finishedAt?: Date;
 }
 
 export interface LookupRecord {
@@ -58,6 +126,8 @@ export interface LookupPatch {
 
 export interface SupportRequestInput {
   userId: string;
+  /** The name they gave, when they asked from "Let's set this up together". */
+  name?: string;
   reason: string;
   channel: "email" | "phone" | "sms" | "whatsapp";
   contact: string;
@@ -93,6 +163,20 @@ export interface BusinessStore {
   confirmPlaces(businessId: string): Promise<number>;
   /** Puts places on the owner's list or takes them off (checked and confirmed together), from Settings. */
   setListed(businessId: string, ids: string[], listed: boolean): Promise<void>;
+  /** The owner's business as "Find your business" confirmed it; null before there is a business. */
+  getIdentity(userId: string): Promise<IdentityRecord | null>;
+  /**
+   * Saves the match the owner confirmed (and what they typed) on their business, creating it if needed.
+   * When the name changes, earlier places are removed, since they were for another business.
+   */
+  saveIdentity(userId: string, i: Omit<IdentityRecord, "identifiedAt"> & { at: Date }): Promise<BusinessRecord>;
+  createIdentify(userId: string, i: { name: string; description: string; city: string | null; attempt: number }): Promise<IdentifyRecord>;
+  getIdentify(id: string): Promise<IdentifyRecord | null>;
+  latestIdentify(userId: string): Promise<IdentifyRecord | null>;
+  /** The owner's last searches, newest first. */
+  recentIdentifies(userId: string, limit: number): Promise<IdentifyRecord[]>;
+  identifiesSince(userId: string, since: Date): Promise<number>;
+  updateIdentify(id: string, patch: IdentifyPatch): Promise<void>;
   createSupportRequest(r: SupportRequestInput): Promise<{ id: string }>;
   getBudget(userId: string): Promise<BudgetRecord | null>;
   /** Saves the weekly budget on the owner's business. */
@@ -139,14 +223,137 @@ function toLookup(l: {
 
 const withUser = { business: { select: { userId: true } } } as const;
 
+/** Columns that make a BusinessRecord. */
+const businessSelect = {
+  id: true,
+  userId: true,
+  name: true,
+  presence: true,
+  website: true,
+  socials: true,
+  identifiedAt: true,
+} as const;
+
+function toBusiness(b: {
+  id: string;
+  userId: string;
+  name: string;
+  presence: string | null;
+  website: string | null;
+  socials: Prisma.JsonValue;
+  identifiedAt: Date | null;
+}): BusinessRecord {
+  return { ...b, socials: toSocials(b.socials) };
+}
+
+export function toSocials(v: unknown): BusinessSocials | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown) => (typeof x === "string" && x ? x : null);
+  return { instagram: str(o.instagram), facebook: str(o.facebook), maps_url: str(o.maps_url) };
+}
+
+function toIdentify(r: {
+  id: string;
+  userId: string;
+  name: string;
+  description: string;
+  city: string | null;
+  attempt: number;
+  status: string;
+  candidates: Prisma.JsonValue;
+  chosenId: string | null;
+  rejectedAt: Date | null;
+  createdAt: Date;
+}): IdentifyRecord {
+  return {
+    id: r.id,
+    userId: r.userId,
+    name: r.name,
+    description: r.description,
+    city: r.city,
+    attempt: r.attempt,
+    status: r.status as LookupStatus,
+    candidates: Array.isArray(r.candidates) ? (r.candidates as unknown as IdentifyCandidate[]) : [],
+    chosenId: r.chosenId,
+    rejectedAt: r.rejectedAt,
+    createdAt: r.createdAt,
+  };
+}
+
 export function prismaBusinessStore(db: PrismaClient): BusinessStore {
   return {
     async getBusiness(userId) {
-      return db.business.findUnique({ where: { userId }, select: { id: true, userId: true, name: true, presence: true } });
+      const b = await db.business.findUnique({ where: { userId }, select: businessSelect });
+      return b ? toBusiness(b) : null;
     },
 
     async getBusinessById(id) {
-      return db.business.findUnique({ where: { id }, select: { id: true, userId: true, name: true, presence: true } });
+      const b = await db.business.findUnique({ where: { id }, select: businessSelect });
+      return b ? toBusiness(b) : null;
+    },
+
+    async getIdentity(userId) {
+      const b = await db.business.findUnique({
+        where: { userId },
+        select: { name: true, description: true, city: true, category: true, website: true, phone: true, logoUrl: true, socials: true, identifiedAt: true },
+      });
+      return b ? { ...b, socials: toSocials(b.socials) } : null;
+    },
+
+    async saveIdentity(userId, i) {
+      return db.$transaction(async (tx) => {
+        const prev = await tx.business.findUnique({ where: { userId } });
+        const data = {
+          name: i.name,
+          description: i.description,
+          city: i.city,
+          category: i.category,
+          website: i.website,
+          phone: i.phone,
+          logoUrl: i.logoUrl,
+          socials: (i.socials ?? undefined) as Prisma.InputJsonValue | undefined,
+          identifiedAt: i.at,
+        };
+        const saved = await tx.business.upsert({ where: { userId }, create: { userId, ...data }, update: data, select: businessSelect });
+        if (prev && prev.name !== i.name) await tx.place.deleteMany({ where: { businessId: prev.id } });
+        return toBusiness(saved);
+      });
+    },
+
+    async createIdentify(userId, i) {
+      return toIdentify(await db.businessIdentify.create({ data: { userId, ...i } }));
+    },
+
+    async getIdentify(id) {
+      const r = await db.businessIdentify.findUnique({ where: { id } });
+      return r ? toIdentify(r) : null;
+    },
+
+    async latestIdentify(userId) {
+      const r = await db.businessIdentify.findFirst({ where: { userId }, orderBy: { createdAt: "desc" } });
+      return r ? toIdentify(r) : null;
+    },
+
+    async recentIdentifies(userId, limit) {
+      const rows = await db.businessIdentify.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: limit });
+      return rows.map(toIdentify);
+    },
+
+    async identifiesSince(userId, since) {
+      return db.businessIdentify.count({ where: { userId, createdAt: { gte: since } } });
+    },
+
+    async updateIdentify(id, patch) {
+      const { candidates, usage, ...rest } = patch;
+      await db.businessIdentify.update({
+        where: { id },
+        data: {
+          ...rest,
+          ...(candidates ? { candidates: candidates as unknown as Prisma.InputJsonValue } : {}),
+          ...(usage !== undefined ? { usage: usage as Prisma.InputJsonValue } : {}),
+        },
+      });
     },
 
     async saveBusiness(userId, b) {
@@ -156,12 +363,12 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
           where: { userId },
           create: { userId, ...b },
           update: b,
-          select: { id: true, userId: true, name: true, presence: true },
+          select: businessSelect,
         });
         if (prev && (prev.name !== b.name || prev.presence !== b.presence)) {
           await tx.place.deleteMany({ where: { businessId: prev.id } });
         }
-        return saved;
+        return toBusiness(saved);
       });
     },
 
@@ -251,7 +458,7 @@ export function prismaBusinessStore(db: PrismaClient): BusinessStore {
 
     async createSupportRequest(r) {
       return db.supportRequest.create({
-        data: { userId: r.userId, reason: r.reason, channel: r.channel, contact: r.contact, note: r.note, step: r.step as never },
+        data: { userId: r.userId, name: r.name, reason: r.reason, channel: r.channel, contact: r.contact, note: r.note, step: r.step as never },
         select: { id: true },
       });
     },
