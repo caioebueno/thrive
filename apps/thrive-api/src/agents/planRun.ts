@@ -2,7 +2,8 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { BusinessStore } from "../lib/businessStore.js";
 import type { GatherStore } from "../lib/gather.js";
-import { companyBrief } from "./companyData.js";
+import type { AdLibrarySource } from "../lib/adLibrary.js";
+import { companyBrief, pastAdTotals } from "./companyData.js";
 import type { PlanRunStore } from "./planStore.js";
 import {
   AGENT_NAMES,
@@ -12,14 +13,17 @@ import {
   SUBMIT_ENTRY,
   SUBMIT_FACTS,
   SUBMIT_PLAN,
+  SUBMIT_RESEARCH,
   SUBMIT_SCORES,
   planText,
+  researchText,
   systemFor,
   type EntryDraft,
   type FactsNote,
   type Plan,
   type PlannerId,
   type PlanScore,
+  type ResearchNote,
   type ReviewerId,
   type RubricKey,
 } from "./prompts.js";
@@ -35,7 +39,9 @@ import { isoDay, type JournalStore } from "../journal/store.js";
 // One run of the ad-plan agents. The coordinator is this code: it runs the 5 steps, sends every message (all of
 // them stored, for the run screen), adds up the scores and stops the agents whose plans lose.
 //
-//   1 Gather facts     the data collector fills gaps in what we know (web search, saved with sources)
+//   1 Gather facts     the data collector fills gaps in what we know (web search, saved with sources); then, when the
+//                      business's own ads can't show what works, the ad researcher finds ads that work for businesses
+//                      like it (Meta's Ad Library, case studies) and the patterns the planners should follow
 //   2 Write plans      4 planners, each from its own angle, in parallel
 //   3 Review           4 reviewers score every plan on the same 5 questions
 //   4 Rewrite best 2   the top 2 planners fix what reviewers said; the other 2 stop; reviewers score the rewrites
@@ -60,6 +66,8 @@ export interface PlanRunDeps {
   gather: GatherStore;
   /** Where step 5 saves the owner's journal entry. */
   journal: JournalStore;
+  /** Meta's Ad Library for the ad researcher; null or left out when SCRAPECREATORS_API_KEY isn't set (it uses web search only). */
+  adLibrary?: AdLibrarySource | null;
   /** null when ANTHROPIC_API_KEY isn't set: runs fail with not_configured. */
   model: AgentModel | null;
   /** Most a run may spend on models and searches, in millionths of a dollar. */
@@ -114,7 +122,7 @@ export async function runPlanRun(deps: PlanRunDeps, planRunId: string): Promise<
   try {
     if (!deps.model) throw new RunStop("not_configured");
     const model = deps.model;
-    const session = await startAgentData({ business: deps.business, gather: deps.gather, now }, run.userId);
+    const session = await startAgentData({ business: deps.business, gather: deps.gather, now }, run.userId, deps.adLibrary);
     if (!session) throw new RunStop("no_business");
 
     /** One agent, one task. A failure is the agent's, not the run's: it comes back as an outcome with an error. */
@@ -149,7 +157,33 @@ export async function runPlanRun(deps: PlanRunDeps, planRunId: string): Promise<
     } else {
       await say("data", ["coordinator"], "I couldn't finish. Planning goes ahead with what we had.", null);
     }
-    const brief = briefWithNote(session, note);
+    // 1b. Research what ads work for businesses like this one, when we need to
+    let research: { note: ResearchNote; from?: string } | null = null;
+    const need = adResearchNeed(session.data);
+    if (need) {
+      const reuse = await recentResearch(runs, run.businessId, run.id, now());
+      if (reuse) {
+        research = reuse;
+        await say("coordinator", [], `Using the ad research from ${reuse.from}: it's recent enough.`, "Ad research", reuse.note);
+      } else {
+        const factsBrief = briefWithNote(session, note);
+        await say("coordinator", ["researcher"], `${need} Find ads that work for businesses like this one.`, "Facts sheet");
+        const found = await work(
+          "researcher",
+          factsBrief,
+          "Find what ads work for businesses like this one and which of those patterns this business can use, then hand in your research with submit_ad_research.",
+          SUBMIT_RESEARCH,
+        );
+        const r = parseResearch(found.output);
+        if (r) {
+          research = { note: r };
+          await say("researcher", ["coordinator"], researchLine(r), "Ad research", r);
+        } else {
+          await say("researcher", ["coordinator"], "I couldn't finish the research. Planning goes ahead without it.", null);
+        }
+      }
+    }
+    const brief = briefWithNote(session, note, research);
 
     /** Every reviewer scores every plan; plans come back best first. */
     const review = async (plans: { agent: PlannerId; version: number; plan: Plan }[]): Promise<ScoredPlan[]> => {
@@ -525,11 +559,79 @@ function scoresLine(card: PlanScore[], plans: { agent: PlannerId; plan: Plan }[]
     .join(", ");
 }
 
-function briefWithNote(session: AgentDataSession, note: FactsNote | null): string {
+function briefWithNote(session: AgentDataSession, note: FactsNote | null, research: { note: ResearchNote; from?: string } | null = null): string {
   // Rebuilt from the snapshot, so it holds anything the data collector saved.
-  const base = companyBrief(session.data);
-  if (!note) return base;
-  return `${base}\n\n## Data collector's notes\n${note.summary.map((s) => `- ${s}`).join("\n")}${note.still_unknown.length ? `\n- Still unknown: ${note.still_unknown.join(", ")}` : ""}`;
+  let text = companyBrief(session.data);
+  if (note) {
+    text += `\n\n## Data collector's notes\n${note.summary.map((s) => `- ${s}`).join("\n")}${note.still_unknown.length ? `\n- Still unknown: ${note.still_unknown.join(", ")}` : ""}`;
+  }
+  if (research) text += `\n\n${researchText(research.note, research.from)}`;
+  return text;
+}
+
+// ---------- Ad research: when it runs ----------
+
+/** Past ads with results in the last 12 months that are enough to show what works for this business itself. */
+export const OWN_ADS_ENOUGH = 3;
+/** Research younger than this is used again instead of paying for it twice. */
+export const RESEARCH_REUSE_DAYS = 30;
+
+/**
+ * Why this run needs ad research, or null when it doesn't. The business's own ads are the best evidence; when there
+ * are too few with results, the planners would be guessing, so the researcher looks at what works for others.
+ */
+export function adResearchNeed(d: CompanyData): string | null {
+  if (!d.pastAds.length) return "They have no past ads we can learn from.";
+  const withResults = pastAdTotals(d, { groupBy: "ad", months: 12, limit: 50 }).rows.filter((r) => r.results > 0).length;
+  if (withResults < OWN_ADS_ENOUGH) {
+    return `Only ${withResults} of their ads in the last 12 months brought results, too few to show what works.`;
+  }
+  return null;
+}
+
+/** The newest research from this business's earlier runs, when it's recent enough to use again. */
+async function recentResearch(runs: PlanRunStore, businessId: string, currentRunId: string, now: Date): Promise<{ note: ResearchNote; from: string } | null> {
+  const recent = (await runs.listRuns(businessId, 5)).filter((r) => r.id !== currentRunId && now.getTime() - r.createdAt.getTime() < RESEARCH_REUSE_DAYS * 86_400_000);
+  for (const r of recent) {
+    if (!r.messageCount) continue;
+    const msg = [...(await runs.listMessages(r.id))].reverse().find((m) => m.from === "researcher" && m.attachment === "Ad research");
+    const note = msg ? parseResearch(msg.data) : null;
+    if (note && msg) return { note, from: isoDay(msg.at) };
+  }
+  return null;
+}
+
+const ResearchSchema = z.object({
+  summary: strList(4, 300),
+  examples: z
+    .array(
+      z.object({
+        advertiser: str(120),
+        link: z.string().trim().url().max(500).refine((u) => /^https:\/\//i.test(u)),
+        running_since: str(40),
+        shows: str(300),
+        offer: str(300),
+        button: str(120),
+        why_it_fits: str(300),
+      }),
+    )
+    .catch([])
+    .transform((xs) => xs.slice(0, 6)),
+  patterns: z
+    .array(z.object({ pattern: str(80), why: str(400), we_have: str(300) }))
+    .catch([])
+    .transform((xs) => xs.slice(0, 4)),
+  avoid: strList(3, 200).catch([]),
+});
+
+export function parseResearch(raw: unknown): ResearchNote | null {
+  const p = ResearchSchema.safeParse(raw);
+  return p.success && p.data.summary.length && (p.data.patterns.length || p.data.examples.length) ? p.data : null;
+}
+
+function researchLine(r: ResearchNote): string {
+  const counts = `${r.examples.length} example ad${r.examples.length === 1 ? "" : "s"}, ${r.patterns.length} pattern${r.patterns.length === 1 ? "" : "s"}.`;
+  return [counts, r.summary[0]].filter(Boolean).join(" ");
 }
 
 function scoredJson(s: ScoredPlan) {

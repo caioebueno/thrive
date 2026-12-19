@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inlinePlanRunQueue, parseScores, runPlanRun } from "../src/agents/planRun.js";
-import { cookieFrom, fakeAgentModel, fakeEntryDraft, fakePlan, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
+import { cookieFrom, fakeAgentModel, fakeResearch, fakeEntryDraft, fakePlan, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
 
@@ -28,7 +28,7 @@ async function owner(email = "a@kitchen.com", name = "Thrive Kitchen") {
 /** Runs the agents with another model, straight through, and returns the run and its messages. */
 async function runWith(model: ReturnType<typeof fakeAgentModel>, businessId: string, costCapMicros?: number) {
   const run = await t.planRuns.store.createRun(businessId, "team");
-  await runPlanRun({ runs: t.planRuns.store, business: t.biz.store, gather: (t.app.deps.gather), journal: t.journal.store, model: model.model, costCapMicros }, run.id);
+  await runPlanRun({ runs: t.planRuns.store, business: t.biz.store, gather: (t.app.deps.gather), journal: t.journal.store, model: model.model, costCapMicros, now: t.now }, run.id);
   return { run: (await t.planRuns.store.getRun(run.id))!, messages: await t.planRuns.store.listMessages(run.id) };
 }
 
@@ -50,14 +50,17 @@ describe("a plan run", () => {
       stopped_agents: ["planner_local", "planner_retargeting"],
       result: { winner: { agent: "planner_content", version: 2 } },
     });
-    // 16 agent tasks: data collector, 4 plans, 4 reviews, 2 rewrites, 4 reviews of the rewrites, the journal writer, at $0.01 each.
-    expect(t.agents.tasks).toHaveLength(16);
-    expect(run.cost_usd).toBeCloseTo(0.16);
+    // 17 agent tasks: data collector, ad researcher (no past ads yet), 4 plans, 4 reviews, 2 rewrites, 4 reviews of the
+    // rewrites, the journal writer, at $0.01 each.
+    expect(t.agents.tasks).toHaveLength(17);
+    expect(run.cost_usd).toBeCloseTo(0.17);
 
     const lines = run.messages.map((m: { step: number; from: string; to: string[]; attachment: string | null }) => `${m.step} ${m.from} > ${m.to.join(",")} ${m.attachment ?? ""}`.trim());
     expect(lines).toEqual([
       "1 coordinator > data Company brief",
       "1 data > coordinator Facts sheet",
+      "1 coordinator > researcher Facts sheet",
+      "1 researcher > coordinator Ad research",
       "2 coordinator > planner_promo,planner_content,planner_local,planner_retargeting Facts sheet",
       "2 planner_promo > coordinator Plan v1",
       "2 planner_content > coordinator Plan v1",
@@ -92,10 +95,10 @@ describe("a plan run", () => {
     expect(entry.for_you[0]).toMatchObject({ kind: "new_ad", urgent: true, title: "Approve your first ad", change: { agent: "planner_content", version: 2 } });
     expect(entry.blocks.map((b: { heading: string }) => b.heading)).toEqual(["The ad", "Each week", "Why this plan"]);
     expect(run.result.journal_entry_id).toBe(entry.id);
-    expect(run.messages[13].text).toMatch(/^You're 1st with 5\.0\. Fix planner_content/);
+    expect(run.messages[15].text).toMatch(/^You're 1st with 5\.0\. Fix planner_content/);
 
     const list = await t.app.inject({ method: "GET", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
-    expect(list.json().plan_runs).toEqual([expect.objectContaining({ id: run.id, status: "waiting_owner", messages: 25 })]);
+    expect(list.json().plan_runs).toEqual([expect.objectContaining({ id: run.id, status: "waiting_owner", messages: 27 })]);
   });
 
   it("gives every agent the same company brief, and the rewrite only the top 2 plans", async () => {
@@ -103,7 +106,8 @@ describe("a plan run", () => {
     const cookie = await teamCookie();
     await t.app.inject({ method: "POST", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
     await t.idle();
-    const shared = new Set(t.agents.tasks.filter((x) => x.agent !== "data").map((x) => x.system.shared));
+    // The data collector and the ad researcher work before the facts note and the research are in the brief.
+    const shared = new Set(t.agents.tasks.filter((x) => x.agent !== "data" && x.agent !== "researcher").map((x) => x.system.shared));
     expect(shared.size).toBe(1);
     expect([...shared][0]).toContain("# Thrive Kitchen");
     expect([...shared][0]).toContain("## Data collector's notes\n- Busiest Tuesday to Thursday.");
@@ -172,6 +176,70 @@ describe("a plan run", () => {
     const cookie = await teamCookie();
     expect((await t.app.inject({ method: "POST", url: `/v1/team/companies/${noBiz.id}/plan-runs`, headers: { cookie } })).statusCode).toBe(409);
     expect((await t.app.inject({ method: "GET", url: "/v1/team/plan-runs/nope", headers: { cookie } })).statusCode).toBe(404);
+  });
+});
+
+describe("ad research", () => {
+  it("runs when the business has no ads of its own to learn from, and every later agent reads it in the brief", async () => {
+    const { businessId } = await owner();
+    const model = fakeAgentModel();
+    const { messages } = await runWith(model, businessId);
+    const researcher = model.tasks.find((x) => x.agent === "researcher")!;
+    expect(researcher.submit.name).toBe("submit_ad_research");
+    expect(researcher.system.role).toContain("Ad researcher.");
+    expect(researcher.system.shared).toContain("## Data collector's notes");
+    expect(messages.find((m) => m.to.includes("researcher"))!.text).toBe("They have no past ads we can learn from. Find ads that work for businesses like this one.");
+    expect(messages.find((m) => m.from === "researcher")!.text).toMatch(/^1 example ad, 1 pattern\. Taco places/);
+    for (const agent of ["planner_promo", "reviewer_creative", "writer"]) {
+      const shared = model.tasks.find((x) => x.agent === agent)!.system.shared;
+      expect(shared).toContain("## Ad research\n- Taco places");
+      expect(shared).toContain("- Priced lunch special: Hacienda Don Cuco has run it since 2024-09.");
+      expect(shared).toContain("https://www.facebook.com/ads/library/?id=437693005479177");
+    }
+  });
+
+  it("uses recent research again instead of paying for it twice, and researches again after 30 days", async () => {
+    const { businessId } = await owner();
+    await runWith(fakeAgentModel(), businessId);
+    t.advance(10 * 86_400_000);
+    const again = fakeAgentModel();
+    const { messages } = await runWith(again, businessId);
+    expect(again.tasks.some((x) => x.agent === "researcher")).toBe(false);
+    expect(messages.find((m) => m.attachment === "Ad research")!.text).toBe("Using the ad research from 2026-12-16: it's recent enough.");
+    expect(again.tasks.find((x) => x.agent === "planner_local")!.system.shared).toContain("## Ad research (from 2026-12-16)");
+
+    t.advance(25 * 86_400_000);
+    const later = fakeAgentModel();
+    await runWith(later, businessId);
+    expect(later.tasks.filter((x) => x.agent === "researcher")).toHaveLength(1);
+  });
+
+  it("is skipped when the business's own ads already show what works", async () => {
+    const { businessId } = await owner();
+    const month = new Date("2026-11-01");
+    await t.app.deps.gather.replacePastAds(
+      businessId,
+      "r1",
+      ["a1", "a2", "a3"].map((adId) => ({
+        adAccountId: "act_1", adAccountName: "Ads", currency: "USD", campaignId: "c1", campaignName: "C", adsetId: "s1", adsetName: "S",
+        objective: "OUTCOME_SALES", status: "ACTIVE", creativeTitle: null, creativeBody: null, creativeLinkUrl: null, thumbnailUrl: null,
+        adId, adName: adId, month, spendCents: 5000, impressions: 1000, clicks: 30, sales: 4, signUps: 0, calls: 0, messages: 0,
+      })),
+    );
+    const model = fakeAgentModel();
+    const { run, messages } = await runWith(model, businessId);
+    expect(run.status).toBe("waiting_owner");
+    expect(model.tasks.some((x) => x.agent === "researcher")).toBe(false);
+    expect(messages.some((m) => m.attachment === "Ad research")).toBe(false);
+  });
+
+  it("goes on without research when the researcher can't finish", async () => {
+    const { businessId } = await owner();
+    const model = fakeAgentModel({ answer: (task) => (task.agent === "researcher" ? { ...fakeResearch(), summary: [] } : undefined) });
+    const { run, messages } = await runWith(model, businessId);
+    expect(run.status).toBe("waiting_owner");
+    expect(messages.find((m) => m.from === "researcher")!.text).toBe("I couldn't finish the research. Planning goes ahead without it.");
+    expect(model.tasks.find((x) => x.agent === "planner_promo")!.system.shared).not.toContain("## Ad research");
   });
 });
 

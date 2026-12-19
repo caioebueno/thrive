@@ -3,7 +3,7 @@
 import type { PlanRunDetail, PlanRunMessage } from "./types";
 
 export const STEPS = [
-  { short: "Gather facts", title: "Gathering the facts" },
+  { short: "Gather facts", title: "Gathering the facts and ads that work" },
   { short: "Write plans", title: "Writing 4 plans" },
   { short: "Review", title: "Reviewing the plans" },
   { short: "Rewrite best 2", title: "Rewriting the best 2" },
@@ -28,7 +28,8 @@ export const REVIEWERS = ["reviewer_audience", "reviewer_creative", "reviewer_bu
 
 export const AGENTS: Agent[] = [
   { id: "coordinator", name: "Coordinator", initials: "CO", x: 480, y: 290, doing: "Working" },
-  { id: "data", name: "Data collector", initials: "DC", x: 480, y: 50, doing: "Filling gaps", web: true },
+  { id: "data", name: "Data collector", initials: "DC", x: 370, y: 50, doing: "Filling gaps", web: true },
+  { id: "researcher", name: "Ad researcher", initials: "AD", x: 590, y: 50, doing: "Researching", web: true },
   { id: "planner_promo", name: "Promo planner", initials: "PP", x: 100, y: 95, doing: "Writing" },
   { id: "planner_content", name: "Content planner", initials: "CP", x: 100, y: 225, doing: "Writing" },
   { id: "planner_local", name: "Local planner", initials: "LP", x: 100, y: 355, doing: "Writing" },

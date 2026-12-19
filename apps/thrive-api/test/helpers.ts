@@ -815,6 +815,7 @@ export function fakeAgentModel(opts: {
       if (custom === undefined) {
         if (task.submit.name === "submit_facts_note") output = { summary: ["Busiest Tuesday to Thursday."], filled: [], still_unknown: ["prices"] };
         else if (task.submit.name === "submit_journal_entry") output = fakeEntryDraft();
+        else if (task.submit.name === "submit_ad_research") output = fakeResearch();
         else if (task.submit.name === "submit_plan") {
           const v2 = task.prompt.includes("Rewrite it");
           output = fakePlan(`${task.agent.replace("planner_", "")}${v2 ? " v2" : ""}`);
@@ -833,6 +834,25 @@ export function fakeAgentModel(opts: {
     },
   };
   return { model, tasks, toolResults };
+}
+
+export function fakeResearch() {
+  return {
+    summary: ["Taco places that show one close-up plate with a priced lunch special keep their ads running for months."],
+    examples: [
+      {
+        advertiser: "Hacienda Don Cuco",
+        link: "https://www.facebook.com/ads/library/?id=437693005479177",
+        running_since: "2024-09",
+        shows: "Three street tacos with rice and beans",
+        offer: "Lunch special",
+        button: "Order now, to the ordering page",
+        why_it_fits: "Same food, same lunch crowd.",
+      },
+    ],
+    patterns: [{ pattern: "Priced lunch special", why: "Hacienda Don Cuco has run it since 2024-09.", we_have: "A close-up taco photo; we need the lunch price." }],
+    avoid: ["AI-made food photos"],
+  };
 }
 
 export const TEAM_EMAIL = "staff@thrive.com";
@@ -947,6 +967,7 @@ export async function testApp(
     readyEmails: mail.ready,
     mail: mail.state,
     meta: meta.state,
+    now: clock,
     advance: (ms: number) => {
       now = new Date(now.getTime() + ms);
     },

@@ -56,7 +56,7 @@ export function claudeAgentModel(client: Anthropic): AgentModel {
   return {
     async work(task) {
       const usage = emptyUsage();
-      const tools: Anthropic.Beta.BetaToolUnion[] = [...toolsFor(task.agent), task.submit];
+      const tools: Anthropic.Beta.BetaToolUnion[] = [...toolsFor(task.agent, { adLibrary: Boolean(task.ctx.adLibrary) }), task.submit];
       const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: task.prompt }];
       const system: Anthropic.Beta.BetaTextBlockParam[] = [
         { type: "text", text: task.system.shared, cache_control: { type: "ephemeral" } },

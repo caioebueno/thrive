@@ -14,6 +14,7 @@ export const REVIEWERS: ReviewerId[] = ["reviewer_audience", "reviewer_creative"
 export const AGENT_NAMES: Record<AgentId | "owner", string> = {
   coordinator: "Coordinator",
   data: "Data collector",
+  researcher: "Ad researcher",
   planner_promo: "Promo planner",
   planner_content: "Content planner",
   planner_local: "Local planner",
@@ -47,7 +48,7 @@ export type RubricKey = (typeof RUBRIC)[number]["key"];
 
 export const REVIEWER_LENS: Record<ReviewerId, string> = {
   reviewer_audience: "who the ads reach. Judge 'Right people' hardest, but score every question.",
-  reviewer_creative: "the picture, video and words. Judge 'Stops the scroll' and 'Clear offer' hardest, but score every question.",
+  reviewer_creative: "the picture, video and words. Judge 'Stops the scroll' and 'Clear offer' hardest, and check them against the ad research in the brief when there is some, but score every question.",
   reviewer_budget: "money. Judge 'Budget makes sense' hardest, using the past ads' cost per result, but score every question.",
   reviewer_data:
     "truth. Check every claim in each plan against our stored data (and the web when we have nothing stored). A plan that states something false or unsupported scores low on every question it affects. Judge 'We can measure it' hardest.",
@@ -70,12 +71,30 @@ export function systemFor(agent: AgentId, brief: string): { shared: string; role
   return { shared: `${COMMON}\n\n<company_brief>\n${brief}\n</company_brief>`, role: `Your role: ${roleText(agent)}` };
 }
 
+/**
+ * What we already know works in ads for local businesses, from published case studies and ads that have run for
+ * months in Meta's Ad Library (researched Dec 2026 for restaurants). The ad researcher starts here and checks it
+ * against ads for this kind of business.
+ */
+export const CREATIVE_PLAYBOOK = `What tends to work for local businesses (a starting point to check, not a rule):
+- Hero product: one real dish, product or result, close up, filling most of the frame. Video with movement beats a still (a cheese pull, steam, hands at work).
+- People: hands cooking, staff, a happy customer or a local creator. Meta's restaurant research found ads with people in tight framing 81% more effective.
+- A concrete offer with a price: a lunch special with what's in it, the days and hours; a family bundle ("serves 4 for $45"); a first-order discount.
+- A code per ad (like TAKE15) or a chat button, so we can count what each ad brings in.
+- The tap goes where people buy: a chat (WhatsApp, Messenger, Instagram), a call, a booking page or an ordering link, with the matching button.
+- Occasions: birthdays, holidays, date night, game days, with a reason to book now.
+- Real photos of the business's own food or work. Never AI-made food: what arrives must match the ad.
+- Avoid: half-eaten food or chewing, vague "now open" or "best in town" ads with no product, price or reason to act, and buttons that don't match the page.`;
+
 function roleText(agent: AgentId): string {
+  if (agent === "researcher") {
+    return `Ad researcher. Before anyone plans, find out what ads work for businesses like this one, so the planners copy proven ideas instead of guessing. Search Meta's Ad Library (when you have search_ad_library) for ads that similar businesses run now, in the same country and ideally the same kind of place: by kind of business, main products and offers. Favor small local businesses whose ads have run for months; big chains prove less. Use web search for published case studies with real numbers for this kind of business. Then look at this business's own past ads, posts and photos, and say which proven patterns it can do with what it has, and what photo or video it would need. Pick at most 6 example ads and 4 patterns. Only report ads and numbers you actually found, with their links.\n\n${CREATIVE_PLAYBOOK}`;
+  }
   if (agent === "data") {
     return "Data collector. Before anyone plans, fill the gaps in what we know. Look at the brief's \"We don't know yet\" list and anything a planner would need. Check our stored data first; then search the web for what's missing (opening hours, prices, reviews, what customers say). Save each new fact with save_finding, with the page and a short quote. Only save what a page states plainly. Then hand in a short facts note.";
   }
   if ((PLANNERS as string[]).includes(agent)) {
-    return `${AGENT_NAMES[agent]}. Write one ad plan for this business from one angle: ${PLANNER_ANGLES[agent as PlannerId]} Keep the whole plan under 400 words. Use the weekly budget in the brief; if there's none, plan for a small test budget and say so.`;
+    return `${AGENT_NAMES[agent]}. Write one ad plan for this business from one angle: ${PLANNER_ANGLES[agent as PlannerId]} Keep the whole plan under 400 words. Use the weekly budget in the brief; if there's none, plan for a small test budget and say so. When the brief has ad research, build on it: say which example or pattern your ad follows.`;
   }
   if ((REVIEWERS as string[]).includes(agent)) {
     return `${AGENT_NAMES[agent]}. Score each plan you're given on the 5 questions, 1 (poor) to 5 (great), with a one-sentence reason each, and give each plan the one change that would improve it most. Your focus is ${REVIEWER_LENS[agent as ReviewerId]} Be strict and fair: a 5 should be rare.`;
@@ -131,6 +150,88 @@ export const SUBMIT_FACTS: Anthropic.Beta.BetaTool = {
     required: ["summary", "filled", "still_unknown"],
   },
 };
+
+export interface ResearchExample {
+  advertiser: string;
+  link: string;
+  running_since: string;
+  shows: string;
+  offer: string;
+  button: string;
+  why_it_fits: string;
+}
+
+export interface ResearchPattern {
+  pattern: string;
+  why: string;
+  /** What this business has for it, or what it would need. */
+  we_have: string;
+}
+
+export interface ResearchNote {
+  summary: string[];
+  examples: ResearchExample[];
+  patterns: ResearchPattern[];
+  avoid: string[];
+}
+
+export const SUBMIT_RESEARCH: Anthropic.Beta.BetaTool = {
+  name: "submit_ad_research",
+  description: "Hand in your ad research. Call once, at the end.",
+  input_schema: {
+    type: "object",
+    properties: {
+      summary: { type: "array", items: { type: "string" }, description: "2 to 4 short lines: what works for businesses like this, in plain words." },
+      examples: {
+        type: "array",
+        description: "Up to 6 real ads you found, best first.",
+        items: {
+          type: "object",
+          properties: {
+            advertiser: { type: "string" },
+            link: { type: "string", description: "The ad's Ad Library link or the case study page." },
+            running_since: { type: "string", description: "Like 2024-11, or 'case study, 2021'." },
+            shows: { type: "string", description: "What the picture or video shows." },
+            offer: { type: "string", description: "The offer and key words, or 'none'." },
+            button: { type: "string", description: "The button and where a tap goes." },
+            why_it_fits: { type: "string", description: "Why it's a good model for this business, one sentence." },
+          },
+          required: ["advertiser", "link", "running_since", "shows", "offer", "button", "why_it_fits"],
+        },
+      },
+      patterns: {
+        type: "array",
+        description: "Up to 4 creative patterns this business should use, best first.",
+        items: {
+          type: "object",
+          properties: {
+            pattern: { type: "string", description: "Short name, like 'Priced lunch special'." },
+            why: { type: "string", description: "The evidence, naming the examples or numbers." },
+            we_have: { type: "string", description: "The photos, videos or offers we have for it (asset ids if any), or what we'd need to ask the owner for." },
+          },
+          required: ["pattern", "why", "we_have"],
+        },
+      },
+      avoid: { type: "array", items: { type: "string" }, description: "Up to 3 things not to do for this business." },
+    },
+    required: ["summary", "examples", "patterns", "avoid"],
+  },
+};
+
+/** The research as the brief section every later agent reads. */
+export function researchText(n: ResearchNote, from?: string): string {
+  const lines = [`## Ad research${from ? ` (from ${from})` : ""}`, ...n.summary.map((s) => `- ${s}`)];
+  if (n.patterns.length) {
+    lines.push("", "Patterns to use:");
+    for (const p of n.patterns) lines.push(`- ${p.pattern}: ${p.why} We have: ${p.we_have}`);
+  }
+  if (n.examples.length) {
+    lines.push("", "Example ads:");
+    for (const e of n.examples) lines.push(`- ${e.advertiser} (${e.running_since}, ${e.link}): shows ${e.shows}; offer: ${e.offer}; button: ${e.button}. ${e.why_it_fits}`);
+  }
+  if (n.avoid.length) lines.push("", `Avoid: ${n.avoid.join("; ")}`);
+  return lines.join("\n");
+}
 
 export const SUBMIT_ENTRY: Anthropic.Beta.BetaTool = {
   name: "submit_journal_entry",

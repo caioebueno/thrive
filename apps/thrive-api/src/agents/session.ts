@@ -1,6 +1,7 @@
 import { buildProfile } from "../lib/facts.js";
 import { companyBrief, loadCompanyData, type CompanyData, type CompanySources } from "./companyData.js";
-import type { AgentId, ToolContext } from "./tools.js";
+import type { AdLibrarySource } from "../lib/adLibrary.js";
+import { AD_LIBRARY_MAX_SEARCHES, type AgentId, type ToolContext } from "./tools.js";
 
 /**
  * What one ad-plan run needs to give its agents data: the snapshot of one business, its brief, and a tool context
@@ -14,7 +15,7 @@ export interface AgentDataSession {
   contextFor(agent: AgentId): ToolContext;
 }
 
-export async function startAgentData(src: CompanySources, userId: string): Promise<AgentDataSession | null> {
+export async function startAgentData(src: CompanySources, userId: string, adLibrary?: AdLibrarySource | null): Promise<AgentDataSession | null> {
   const data = await loadCompanyData(src, userId);
   if (!data) return null;
   const saveFindings: ToolContext["saveFindings"] = async (facts) => {
@@ -37,9 +38,10 @@ export async function startAgentData(src: CompanySources, userId: string): Promi
     );
     data.profile = buildProfile(data.facts);
   };
+  const library = adLibrary ? { source: adLibrary, searchesLeft: { n: AD_LIBRARY_MAX_SEARCHES } } : null;
   return {
     data,
     brief: companyBrief(data),
-    contextFor: (agent) => ({ agent, data, saveFindings }),
+    contextFor: (agent) => ({ agent, data, saveFindings, adLibrary: library }),
   };
 }

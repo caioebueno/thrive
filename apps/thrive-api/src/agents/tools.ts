@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { cleanFacts, FACT_KEYS, type FactInput } from "../lib/facts.js";
+import { LIBRARY_MAX_ADS, LONG_RUNNING_DAYS, type AdLibrarySource } from "../lib/adLibrary.js";
 import { findAssets, getFacts, pastAdTotals, searchCompany, type CompanyData } from "./companyData.js";
 
 // The tools the ad-plan agents get, and who gets which.
@@ -9,10 +10,12 @@ import { findAssets, getFacts, pastAdTotals, searchCompany, type CompanyData } f
 // - Only the data collector and the data checker can search the web.
 // - Only the data collector can save something new, and only with the page it came from and a quote. Nothing an
 //   agent does changes ads, budgets or anything outside Thrive's database.
+// - Only the ad researcher can search Meta's Ad Library, for ads other businesses like this one run now.
 
 export const AGENT_IDS = [
   "coordinator",
   "data",
+  "researcher",
   "planner_promo",
   "planner_content",
   "planner_local",
@@ -25,7 +28,7 @@ export const AGENT_IDS = [
 ] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
-export type ToolName = "get_facts" | "get_past_ads" | "find_assets" | "search_company_data" | "web_search" | "save_finding";
+export type ToolName = "get_facts" | "get_past_ads" | "find_assets" | "search_company_data" | "web_search" | "save_finding" | "search_ad_library";
 
 const READ: ToolName[] = ["get_facts", "get_past_ads", "find_assets", "search_company_data"];
 
@@ -33,6 +36,7 @@ const READ: ToolName[] = ["get_facts", "get_past_ads", "find_assets", "search_co
 export const AGENT_TOOLS: Record<AgentId, ToolName[]> = {
   coordinator: READ,
   data: [...READ, "web_search", "save_finding"],
+  researcher: [...READ, "web_search", "search_ad_library"],
   planner_promo: READ,
   planner_content: READ,
   planner_local: READ,
@@ -50,6 +54,9 @@ export function canUse(agent: AgentId, tool: string): tool is ToolName {
 
 /** Web searches one agent may make in a run. */
 export const WEB_SEARCH_MAX_USES = 8;
+
+/** Ad Library searches one run may make. Each costs a ScrapeCreators credit. */
+export const AD_LIBRARY_MAX_SEARCHES = 4;
 
 const KEYS = FACT_KEYS.map((d) => d.key);
 const PREFIXES = [...new Set(KEYS.map((k) => k.split(".")[0]!))];
@@ -107,6 +114,22 @@ const DEFS: Record<Exclude<ToolName, "web_search">, Anthropic.Beta.BetaTool> = {
       required: ["query"],
     },
   },
+  search_ad_library: {
+    name: "search_ad_library",
+    description:
+      "Search Meta's Ad Library for ads running now on Facebook and Instagram, by words in the ad. Use it to find what businesses like this one " +
+      "advertise and how: search by kind of business, dish or service, and offer (like 'tacos lunch special' or 'pizza family deal'). " +
+      `Ads come back longest-running first. The library shows no results, so an ad running ${LONG_RUNNING_DAYS} days or more is the best sign it works: its owner keeps paying for it. ` +
+      `At most ${AD_LIBRARY_MAX_SEARCHES} searches a run.`,
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "2 to 5 words found in the ads." },
+        country: { type: "string", description: "Two-letter country code where the ads run, like US or BR. ALL for every country." },
+      },
+      required: ["query", "country"],
+    },
+  },
   save_finding: {
     name: "save_finding",
     description:
@@ -127,8 +150,8 @@ const DEFS: Record<Exclude<ToolName, "web_search">, Anthropic.Beta.BetaTool> = {
 };
 
 /** The tool list to send to the model for one agent. */
-export function toolsFor(agent: AgentId): Anthropic.Beta.BetaToolUnion[] {
-  return AGENT_TOOLS[agent].map((t) =>
+export function toolsFor(agent: AgentId, has: { adLibrary?: boolean } = {}): Anthropic.Beta.BetaToolUnion[] {
+  return AGENT_TOOLS[agent].filter((t) => t !== "search_ad_library" || has.adLibrary).map((t) =>
     t === "web_search" ? ({ type: "web_search_20260318", name: "web_search", max_uses: WEB_SEARCH_MAX_USES } as const) : DEFS[t],
   );
 }
@@ -138,6 +161,8 @@ export interface ToolContext {
   data: CompanyData;
   /** Saves facts with source "web" for this business. Called only for save_finding. */
   saveFindings: (facts: FactInput[]) => Promise<void>;
+  /** Meta's Ad Library, when SCRAPECREATORS_API_KEY is set. Searches share one allowance per run. */
+  adLibrary?: { source: AdLibrarySource; searchesLeft: { n: number } } | null;
 }
 
 export interface ToolResult {
@@ -154,6 +179,15 @@ const AdsIn = z.object({
 });
 const AssetsIn = z.object({ kind: z.enum(["photo", "video", "logo"]).optional(), query: z.string().max(200).optional(), limit: z.number().int().min(1).max(40).optional() });
 const SearchIn = z.object({ query: z.string().min(1).max(200), limit: z.number().int().min(1).max(25).optional() });
+const LibraryIn = z.object({
+  query: z.string().trim().min(2).max(100),
+  country: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^([A-Z]{2}|ALL)$/)
+    .catch("ALL"),
+});
 const FindingIn = z.object({
   key: z.string(),
   value: z.union([z.string(), z.array(z.string())]),
@@ -191,6 +225,29 @@ export async function runTool(ctx: ToolContext, name: string, input: unknown): P
       const p = SearchIn.safeParse(input);
       if (!p.success) return err("Give a query of a few words.");
       return ok({ hits: searchCompany(d, p.data.query, p.data.limit) });
+    }
+    case "search_ad_library": {
+      const lib = ctx.adLibrary;
+      if (!lib) return err("The Ad Library isn't connected here. Use web_search instead.");
+      const p = LibraryIn.safeParse(input);
+      if (!p.success) return err("Give a query of a few words and a two-letter country code.");
+      if (lib.searchesLeft.n <= 0) return err(`You've used all ${AD_LIBRARY_MAX_SEARCHES} Ad Library searches for this run. Hand in what you have.`);
+      lib.searchesLeft.n--;
+      let ads;
+      try {
+        ads = await lib.source.search(p.data);
+      } catch {
+        return err("The Ad Library search failed. Try other words once, or use web_search.");
+      }
+      const long = ads.filter((a) => (a.days_running ?? 0) >= LONG_RUNNING_DAYS);
+      return ok({
+        ads: ads.slice(0, LIBRARY_MAX_ADS),
+        long_running: long.length,
+        searches_left: lib.searchesLeft.n,
+        note: ads.length
+          ? `Longest-running first. Only ads running ${LONG_RUNNING_DAYS}+ days say something about what works; big brands with huge budgets prove less for a small business.`
+          : "No ads found. Try broader words, or another country.",
+      });
     }
     case "save_finding": {
       const p = FindingIn.safeParse(input);

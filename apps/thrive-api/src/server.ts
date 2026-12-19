@@ -122,6 +122,7 @@ async function main(): Promise<void> {
     business,
     gather,
     journal,
+    adLibrary: e.SCRAPECREATORS_API_KEY ? (await import("./lib/adLibrary.js")).scrapeCreatorsAdLibrary(e.SCRAPECREATORS_API_KEY) : null,
     model: agentModel,
     costCapMicros: Math.round(e.PLAN_RUN_COST_CAP_USD * 1e6),
   });
