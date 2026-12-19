@@ -1,3 +1,5 @@
+import { adPreviewFromProposal } from "../proposals/preview.js";
+import { type AdMedia, AdProposal } from "../proposals/schemas.js";
 import type { EntryInput } from "./entry.js";
 
 // Entries that match the journal design, for tests and for trying the journal page before the agents write one.
@@ -94,5 +96,71 @@ export function sampleWeekly(date: string): EntryInput {
       },
       { type: "what_we_did", items: [{ title: "Paused the burger ad", detail: "Done automatically" }, { title: "New photo on the salad ad", detail: "You approved it on Saturday" }] },
     ],
+  };
+}
+
+/** A sample Ad proposal, in any Meta format: what the planner hands in for a new ad. */
+export function sampleAdProposal(format: AdMedia["format"] = "image"): AdProposal {
+  const media: Record<AdMedia["format"], AdMedia> = {
+    image: { format: "image", image: { asset_id: "sample_lunch" } },
+    video: { format: "video", video: { asset_id: "sample_video", thumbnail_asset_id: "sample_lunch" } },
+    carousel: {
+      format: "carousel",
+      optimize_order: true,
+      cards: [
+        { media: { type: "image", asset_id: "sample_lunch" }, headline: "Burger combo", description: "$12" },
+        { media: { type: "image", asset_id: "sample_wrap" }, headline: "Chicken wrap", description: "$11" },
+        { media: { type: "image", asset_id: "sample_salad" }, headline: "Harvest salad", description: "$13" },
+      ],
+    },
+    collection: {
+      format: "collection",
+      cover: { type: "image", asset_id: "sample_lunch" },
+      products: ["Burger combo", "Chicken wrap", "Harvest salad", "Kids meal"].map((name, i) => ({
+        name,
+        asset_id: `sample_p${i}`,
+        price: ["$12", "$11", "$13", "$8"][i],
+        link_url: "https://thrivekitchen.com/order",
+      })),
+    },
+  };
+  return AdProposal.parse({
+    type: "ad",
+    name: `Lunch combo, ${format}`,
+    goal: "sales",
+    media: media[format],
+    primary_text: "Burger, fries and a drink, ready in 10 minutes. Order ahead and skip the line.",
+    headline: "Lunch combo, $12",
+    description: "Ready in 10 minutes",
+    call_to_action: "ORDER_NOW",
+    destination: { type: "website", url: "https://thrivekitchen.com/order" },
+    audience: { summary: "People within 3 miles of 412 Main St", locations: [{ name: "Thrive Kitchen", latitude: 40.7128, longitude: -74.006, radius_km: 5 }] },
+    currency: "USD",
+    weekly_budget_cents: 7000,
+    why: ["Your lunch ad in October got orders for $3.80 each, the cheapest of any ad you've run.", "The combo is your top lunch order and has no ad right now."],
+  });
+}
+
+/** "Your first ad is ready": a first-plan entry whose For you asks the owner to approve a new ad. */
+export function sampleFirstPlan(date: string, format: AdMedia["format"] = "image"): EntryInput {
+  const ad = sampleAdProposal(format);
+  return {
+    date,
+    kind: "first_plan",
+    title: "Your first ad is ready for you to look at",
+    summary: "We wrote it from your menu and the ads that brought you orders before. It won't run until you say yes.",
+    for_you: [
+      {
+        kind: "new_ad",
+        urgent: true,
+        title: "Approve your lunch ad, $70 a week",
+        reason: "It shows your lunch combo to people nearby from 11 to 2, when most of your orders come in.",
+        approve_label: "Approve",
+        skip_label: "Not now",
+        preview: adPreviewFromProposal(ad, { pageName: "Thrive Kitchen", assetUrl: () => null, weeklyBudgetCents: 12000 }),
+        change: { proposal: ad },
+      },
+    ],
+    blocks: [],
   };
 }

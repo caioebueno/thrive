@@ -52,6 +52,55 @@ export const AdCardBlock = z.object({
   stats: z.array(Callout).max(3).default([]),
 });
 
+const HttpsUrl = z.string().url().startsWith("https://");
+
+/** One picture or video in an ad preview. A missing url draws an empty picture box. */
+const PreviewMedia = z.object({
+  image_url: HttpsUrl.optional(),
+  /** Set for a video: the page shows a play mark and, with video_url, plays it */
+  video: z.object({ video_url: HttpsUrl.optional(), duration: z.string().trim().min(1).max(8).optional() }).optional(),
+});
+
+/**
+ * A new ad drawn as it will look on Instagram and Facebook, with what it costs and why, ready to draw.
+ * Built from an Ad proposal by adPreviewFromProposal (src/proposals/preview.ts).
+ */
+export const AdPreviewBlock = z.object({
+  type: z.literal("ad_preview"),
+  page_name: Short,
+  page_image_url: HttpsUrl.optional(),
+  primary_text: z.string().trim().min(1).max(125),
+  headline: z.string().trim().min(1).max(40),
+  description: z.string().trim().min(1).max(30).optional(),
+  /** The button's words, like "Order now" */
+  cta_label: z.string().trim().min(1).max(30),
+  /** Shown above the headline for a website, like "thrivekitchen.com" */
+  domain: z.string().trim().min(1).max(60).optional(),
+  media: z.discriminatedUnion("format", [
+    z.object({ format: z.literal("image"), main: PreviewMedia, vertical: PreviewMedia.optional() }),
+    z.object({ format: z.literal("video"), main: PreviewMedia, vertical: PreviewMedia.optional() }),
+    z.object({
+      format: z.literal("carousel"),
+      cards: z.array(PreviewMedia.extend({ headline: z.string().trim().min(1).max(40), description: z.string().trim().min(1).max(20).optional() })).min(2).max(10),
+    }),
+    z.object({
+      format: z.literal("collection"),
+      cover: PreviewMedia,
+      /** The first few products; the page draws 3 under the cover */
+      products: z.array(PreviewMedia.extend({ name: Short, price: z.string().trim().min(1).max(20).optional() })).min(3).max(6),
+      product_count: z.number().int().min(3).max(50),
+    }),
+  ]),
+  /** Where it shows. Stories or reels add a 9:16 frame next to the feed one. */
+  placements: z.array(z.enum(["feed", "stories", "reels"])).min(1).max(3),
+  /** Who sees it, where a tap goes, each week, what we count, in order */
+  details: z.array(z.object({ label: Short, value: Short, note: z.string().trim().min(1).max(200).optional() })).min(1).max(6),
+  why: z.array(z.string().trim().min(1).max(300)).max(4).default([]),
+  /** Under everything, like "Meta checks every new ad first." */
+  note: z.string().trim().min(1).max(200).optional(),
+});
+export type AdPreviewBlock = z.infer<typeof AdPreviewBlock>;
+
 export const Block = z.discriminatedUnion("type", [
   /** A paragraph, a heading over a paragraph, or a list under a heading. */
   z.object({
@@ -118,6 +167,7 @@ export const Block = z.discriminatedUnion("type", [
     caption: Short.optional(),
   }),
   AdCardBlock,
+  AdPreviewBlock,
   z.object({
     type: z.literal("ad_ranking"),
     rows: z
@@ -160,7 +210,7 @@ export const ActionInput = z.object({
   /** Left out for an urgent action that can't be skipped */
   skip_label: z.string().trim().min(1).max(24).nullable().default("Not now"),
   /** A picture of the change, drawn between the reason and the buttons */
-  preview: z.union([MoneySplitBlock, AdCardBlock]).optional(),
+  preview: z.union([MoneySplitBlock, AdCardBlock, AdPreviewBlock]).optional(),
   /** What Approve changes in Meta, for the step that will make the change. Not shown to the owner. */
   change: z.record(z.string(), z.unknown()).default({}),
 }).transform((a, ctx) => {

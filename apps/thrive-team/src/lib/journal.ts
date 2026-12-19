@@ -26,6 +26,31 @@ export interface AdCard {
   stats: Callout[];
 }
 
+export interface AdPreviewMedia {
+  image_url?: string;
+  video?: { video_url?: string; duration?: string };
+}
+
+/** A new ad drawn as it will look, with what it costs and why. */
+export interface AdPreview {
+  type: "ad_preview";
+  page_name: string;
+  page_image_url?: string;
+  primary_text: string;
+  headline: string;
+  description?: string;
+  cta_label: string;
+  domain?: string;
+  media:
+    | { format: "image" | "video"; main: AdPreviewMedia; vertical?: AdPreviewMedia }
+    | { format: "carousel"; cards: (AdPreviewMedia & { headline: string; description?: string })[] }
+    | { format: "collection"; cover: AdPreviewMedia; products: (AdPreviewMedia & { name: string; price?: string })[]; product_count: number };
+  placements: ("feed" | "stories" | "reels")[];
+  details: { label: string; value: string; note?: string }[];
+  why: string[];
+  note?: string;
+}
+
 export type Block =
   | { type: "text"; heading?: string; body?: string; items?: string[] }
   | { type: "note"; text: string }
@@ -52,6 +77,7 @@ export type Block =
   | { type: "progress"; currency: string; spent: number; total: number; note?: string; caption?: string }
   | { type: "shares"; rows: { label: string; percent: number }[]; caption?: string }
   | AdCard
+  | AdPreview
   | {
       type: "ad_ranking";
       rows: { name: string; image_url?: string; status?: AdStatus; results: number; cost_each?: string }[];
@@ -70,7 +96,7 @@ export interface JournalAction {
   reason: string;
   approve_label: string;
   skip_label: string | null;
-  preview: MoneySplit | AdCard | null;
+  preview: MoneySplit | AdCard | AdPreview | null;
   status: ActionStatus;
   decided_at: string | null;
 }
