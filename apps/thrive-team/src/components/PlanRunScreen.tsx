@@ -93,7 +93,7 @@ function Run({ run, live }: { run: PlanRunDetail; live: boolean }) {
   const litMsg = run.messages.find((m) => m.id === lit) ?? null;
   const shown = picked ? run.messages.filter((m) => involves(m, picked)) : run.messages;
 
-  const title = run.status === "queued" ? "Starting…" : run.status === "failed" ? `Stopped at step ${step}` : run.status === "done" ? "Approved" : STEPS[step - 1]!.title;
+  const title = run.status === "queued" ? "Starting…" : run.status === "failed" ? `Stopped at step ${step}` : run.status === "done" ? "Approved" : run.status === "waiting_owner" ? "Entry in Journal to review" : STEPS[step - 1]!.title;
 
   return (
     <>
@@ -103,7 +103,14 @@ function Run({ run, live }: { run: PlanRunDetail; live: boolean }) {
             {run.status === "running" || run.status === "waiting_owner" ? `${step}. ` : ""}
             {title}
           </h1>
-          <Status run={run} />
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 16 }}>
+            {run.result?.journal_entry_id && (
+              <Link href={`/journal/${encodeURIComponent(run.result.journal_entry_id)}`} className={t.greenLink}>
+                Open the entry
+              </Link>
+            )}
+            <Status run={run} />
+          </span>
         </div>
         <ol className={s.steps} aria-label="Steps">
           {STEPS.map((x, i) => {
@@ -170,7 +177,7 @@ function Status({ run }: { run: PlanRunDetail }) {
     run.status === "running" || run.status === "queued"
       ? ["live", "Live"]
       : run.status === "waiting_owner"
-        ? ["owner", "Needs the owner's approval"]
+        ? ["owner", "Waiting for review"]
         : run.status === "done"
           ? ["done", "Approved"]
           : ["stopped", "Stopped"];

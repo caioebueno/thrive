@@ -21,6 +21,7 @@ export const AGENT_NAMES: Record<AgentId | "owner", string> = {
   reviewer_creative: "Creative reviewer",
   reviewer_budget: "Budget reviewer",
   reviewer_data: "Data checker",
+  writer: "Journal writer",
   owner: "Owner",
 };
 
@@ -78,6 +79,9 @@ function roleText(agent: AgentId): string {
   if ((REVIEWERS as string[]).includes(agent)) {
     return `${AGENT_NAMES[agent]}. Score each plan you're given on the 5 questions, 1 (poor) to 5 (great), with a one-sentence reason each, and give each plan the one change that would improve it most. Your focus is ${REVIEWER_LENS[agent as ReviewerId]} Be strict and fair: a 5 should be rare.`;
   }
+  if (agent === "writer") {
+    return "Journal writer. Turn the plan the team picked into the owner's journal entry: what we found, what the ad will be, what it costs each week, and why, then ask the owner to approve the ad. The owner runs a small business and reads this on their phone. Write like a person who works for them: plain words, short sentences, no ad terms (no CTR, ROAS, CPM, audience, campaign, ad set, conversion). Use only what the plan and our data say. Never promise results.";
+  }
   return "Coordinator.";
 }
 
@@ -126,6 +130,34 @@ export const SUBMIT_FACTS: Anthropic.Beta.BetaTool = {
     required: ["summary", "filled", "still_unknown"],
   },
 };
+
+export const SUBMIT_ENTRY: Anthropic.Beta.BetaTool = {
+  name: "submit_journal_entry",
+  description: "Hand in the owner's journal entry. Call once, at the end.",
+  input_schema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "Under 90 characters, like 'Your first plan: a kitchen reel for dinner orders.'" },
+      summary: { type: "string", description: "1 or 2 sentences, under 280 characters: what we found and what we'll do." },
+      approve_title: { type: "string", description: "Under 80 characters, like 'Approve your first ad'." },
+      approve_reason: { type: "string", description: "1 or 2 sentences: what the ad is and that it starts when they say yes." },
+      the_ad: { type: "string", description: "What the ad shows and says, in 1 to 3 sentences." },
+      budget: { type: "string", description: "How the weekly budget is spent, in 1 or 2 sentences." },
+      why: { type: "array", items: { type: "string" }, description: "2 to 4 reasons, each one sentence, with the number from our data when there is one." },
+    },
+    required: ["title", "summary", "approve_title", "approve_reason", "the_ad", "budget", "why"],
+  },
+};
+
+export interface EntryDraft {
+  title: string;
+  summary: string;
+  approve_title: string;
+  approve_reason: string;
+  the_ad: string;
+  budget: string;
+  why: string[];
+}
 
 export const SUBMIT_PLAN: Anthropic.Beta.BetaTool = {
   name: "submit_plan",

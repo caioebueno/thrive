@@ -180,7 +180,7 @@ export type PlanRunStatus = "queued" | "running" | "waiting_owner" | "done" | "f
 export interface PlanRun {
   id: string;
   status: PlanRunStatus;
-  /** 1 Gather facts … 5 Approve */
+  /** 1 Gather facts … 5 Write journal */
   step: number;
   trigger: string;
   error: string | null;
@@ -205,6 +205,6 @@ export interface PlanRunMessage {
 export interface PlanRunDetail extends PlanRun {
   company: { user_id: string; name: string | null };
   stopped_agents: string[];
-  result: { winner?: { agent: string; version: number } } | null;
+  result: { winner?: { agent: string; version: number }; journal_entry_id?: string | null } | null;
   messages: PlanRunMessage[];
 }

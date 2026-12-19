@@ -18,7 +18,7 @@ import type { FactReader, FactReaderInput } from "../src/lib/factReader.js";
 import type { MetaAdDetail, MetaAdMonth, MetaPixel } from "../src/lib/meta.js";
 import { inlineMetaReadQueue, startMetaRead } from "../src/jobs/metaRead.worker.js";
 import { inlineSocialReadQueue, startSocialRead } from "../src/jobs/socialRead.worker.js";
-import { inlinePlanRunQueue } from "../src/agents/planRun.js";
+import { inlinePlanRunQueue, startPlanRun } from "../src/agents/planRun.js";
 import type { PlanMessageRecord, PlanRunRecord, PlanRunStore } from "../src/agents/planStore.js";
 import { emptyUsage, type AgentModel, type AgentTask } from "../src/agents/runner.js";
 import { runTool } from "../src/agents/tools.js";
@@ -782,6 +782,18 @@ export function fakePlan(title: string, over: Record<string, unknown> = {}) {
  * `answer` can replace what any agent hands in (return undefined to keep the default). Tool calls go through the
  * real tool runner, so access rules apply.
  */
+export function fakeEntryDraft() {
+  return {
+    title: "Your first plan: a kitchen reel for dinner orders.",
+    summary: "Video brought orders for half what photos did, and most orders come Thursday to Saturday evening.",
+    approve_title: "Approve your first ad",
+    approve_reason: "A 12-second reel of tacos being made. It starts when you say yes.",
+    the_ad: "Tacos made on the line, ending on the Order now button.",
+    budget: "$100 Thursday to Saturday evenings, $50 the rest of the week.",
+    why: ["Your 2 video ads got orders at $3.10 each.", "14 reviews mention watching the food being made."],
+  };
+}
+
 export function fakeAgentModel(opts: {
   ranking?: string[];
   answer?: (task: AgentTask) => unknown;
@@ -802,6 +814,7 @@ export function fakeAgentModel(opts: {
       let output: unknown = custom;
       if (custom === undefined) {
         if (task.submit.name === "submit_facts_note") output = { summary: ["Busiest Tuesday to Thursday."], filled: [], still_unknown: ["prices"] };
+        else if (task.submit.name === "submit_journal_entry") output = fakeEntryDraft();
         else if (task.submit.name === "submit_plan") {
           const v2 = task.prompt.includes("Rewrite it");
           output = fakePlan(`${task.agent.replace("planner_", "")}${v2 ? " v2" : ""}`);
@@ -839,13 +852,23 @@ export async function testApp(
   const setup = memorySetupStore();
   const gather = memoryGatherStore(biz, clock);
   const facts = fakeFactReader();
-  const metaReads = inlineMetaReadQueue({ gather: gather.store, auth: mem.store, business: biz.store, meta: meta.client, tokenKey: TOKEN_KEY, now: clock });
+  const metaReads = inlineMetaReadQueue({
+    gather: gather.store,
+    auth: mem.store,
+    business: biz.store,
+    meta: meta.client,
+    tokenKey: TOKEN_KEY,
+    now: clock,
+    afterRead: async (businessId, trigger) => {
+      if (trigger === "setup") await startPlanRun(planRuns.store, planRunQueue, businessId, "setup");
+    },
+  });
   const social = fakeSocialSource();
   const socialReads = inlineSocialReadQueue({ gather: gather.store, business: biz.store, source: social.source, themes: null, now: clock });
   const planRuns = memoryPlanRunStore(biz, clock);
   const agents = fakeAgentModel();
   const journal = memoryJournalStore(clock);
-  const planRunQueue = inlinePlanRunQueue({ runs: planRuns.store, business: biz.store, gather: gather.store, model: agents.model, now: clock });
+  const planRunQueue = inlinePlanRunQueue({ runs: planRuns.store, business: biz.store, gather: gather.store, journal: journal.store, model: agents.model, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
     auth: mem.store,

@@ -21,6 +21,7 @@ export const AGENT_IDS = [
   "reviewer_creative",
   "reviewer_budget",
   "reviewer_data",
+  "writer",
 ] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 
@@ -40,6 +41,7 @@ export const AGENT_TOOLS: Record<AgentId, ToolName[]> = {
   reviewer_creative: READ,
   reviewer_budget: READ,
   reviewer_data: [...READ, "web_search"],
+  writer: READ,
 };
 
 export function canUse(agent: AgentId, tool: string): tool is ToolName {
