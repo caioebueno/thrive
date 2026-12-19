@@ -18,6 +18,8 @@ export interface CompanyData {
   socialAccounts: SocialAccountRow[];
   /** Places on the owner's list. */
   places: PlaceRecord[];
+  /** The owner's weekly budget in cents, when they set one. */
+  weeklyBudgetCents?: number | null;
   loadedAt: Date;
 }
 
@@ -58,6 +60,7 @@ export async function loadCompanyData(src: CompanySources, userId: string): Prom
     assets,
     socialAccounts,
     places: places.filter((p) => p.confirmed),
+    weeklyBudgetCents: budget?.weeklyCents ?? null,
     loadedAt: now,
   };
 }
