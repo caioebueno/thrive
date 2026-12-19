@@ -19,8 +19,8 @@ const EnvSchema = z.object({
   META_CONFIG_ID: optionalKey,
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default("v21.0"),
   RESEND_API_KEY: optionalKey,
-  /** Sender for sign-in emails. onboarding@resend.dev only delivers to the Resend account owner until a domain is verified. */
-  EMAIL_FROM: z.string().min(3).default("Thrive <onboarding@resend.dev>"),
+  /** Sender for sign-in emails. Uses thriveowners.com, which is verified in Resend. */
+  EMAIL_FROM: z.string().min(3).default("Thrive <hello@thriveowners.com>"),
   ANTHROPIC_API_KEY: optionalKey,
   /** Most a lookup may spend on Claude and web search, in dollars; a follow-up search round that would go past it is skipped. */
   /**
