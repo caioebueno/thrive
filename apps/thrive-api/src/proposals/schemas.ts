@@ -18,7 +18,11 @@ const AssetId = z.string().trim().min(1).max(60);
 
 // ---------- Ad ----------
 
-export const AD_FORMATS = ["photo", "video", "carousel", "reel"] as const;
+/** Meta's ad formats. Stories and Reels aren't formats: they're placements an image or video ad runs in. */
+export const AD_FORMATS = ["image", "video", "carousel", "collection"] as const;
+
+/** Where on Facebook and Instagram the ad shows. Feed takes 1:1 or 4:5; stories and reels take 9:16. */
+export const AD_PLACEMENTS = ["feed", "stories", "reels"] as const;
 
 /** What the ad is meant to get. Matches the results we count in PastAd. */
 export const AD_GOALS = ["sales", "calls", "messages", "sign_ups", "visits"] as const;
@@ -61,6 +65,61 @@ export const AdAudience = z
   })
   .refine((a) => a.age_min <= a.age_max, { message: "age_min is above age_max.", path: ["age_min"] });
 
+const Url = z.string().url().startsWith("https://");
+
+/**
+ * The picture or video for one spot in an ad. `vertical_asset_id` is a 9:16 cut for stories and reels; without one
+ * Meta crops the main asset to fit.
+ */
+const ImageMedia = z.object({ type: z.literal("image"), asset_id: AssetId, vertical_asset_id: AssetId.optional() });
+const VideoMedia = z.object({
+  type: z.literal("video"),
+  asset_id: AssetId,
+  vertical_asset_id: AssetId.optional(),
+  /** The still shown before it plays; Meta picks a frame when left out */
+  thumbnail_asset_id: AssetId.optional(),
+});
+const CardMedia = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("image"), asset_id: AssetId }),
+  z.object({ type: z.literal("video"), asset_id: AssetId, thumbnail_asset_id: AssetId.optional() }),
+]);
+
+/** What the ad shows, one shape per Meta ad format. */
+export const AdMedia = z.discriminatedUnion("format", [
+  /** One picture */
+  z.object({ format: z.literal("image"), image: ImageMedia.omit({ type: true }) }),
+  /** One video */
+  z.object({ format: z.literal("video"), video: VideoMedia.omit({ type: true }) }),
+  /** 2 to 10 cards people swipe through, each with its own picture or video, words and link */
+  z.object({
+    format: z.literal("carousel"),
+    cards: z
+      .array(
+        z.object({
+          media: CardMedia,
+          headline: z.string().trim().min(1).max(40),
+          description: z.string().trim().min(1).max(20).optional(),
+          /** Where a tap on this card goes; the ad's destination when left out */
+          link_url: Url.optional(),
+        }),
+      )
+      .min(2)
+      .max(10),
+    /** true lets Meta put the best card first */
+    optimize_order: z.boolean().default(true),
+  }),
+  /** A cover picture or video with products under it; a tap opens a full-screen page of the products */
+  z.object({
+    format: z.literal("collection"),
+    cover: CardMedia,
+    products: z
+      .array(z.object({ name: Short, asset_id: AssetId, price: z.string().trim().min(1).max(20).optional(), link_url: Url }))
+      .min(4)
+      .max(50),
+  }),
+]);
+export type AdMedia = z.infer<typeof AdMedia>;
+
 /** A new ad an agent proposes. Enough to make it in Meta once the owner approves. */
 export const AdProposal = z
   .object({
@@ -68,17 +127,16 @@ export const AdProposal = z
     /** The ad's name in Meta and on the owner's journal, like "Lunch combo, photo" */
     name: Short,
     goal: z.enum(AD_GOALS),
-    format: z.enum(AD_FORMATS),
-    /** Meta shows about 40 characters before cutting it */
-    headline: z.string().trim().min(1).max(40),
+    media: AdMedia,
+    placements: z.array(z.enum(AD_PLACEMENTS)).min(1).max(3).default(["feed", "stories", "reels"]),
     /** The words above the picture. Meta shows about 125 characters before "See more". */
     primary_text: z.string().trim().min(1).max(125),
+    /** Under the picture. For a carousel each card has its own; this one is the fallback. Meta cuts at about 40. */
+    headline: z.string().trim().min(1).max(40),
     /** The line under the headline, when there is one */
     description: z.string().trim().min(1).max(30).optional(),
     call_to_action: z.enum(CALL_TO_ACTIONS),
     destination: AdDestination,
-    /** The pictures or videos, in order. A carousel takes 2 to 10, anything else exactly 1. */
-    asset_ids: z.array(AssetId).min(1).max(10),
     audience: AdAudience,
     currency: Currency,
     weekly_budget_cents: Cents.positive(),
@@ -86,9 +144,8 @@ export const AdProposal = z
     why: z.array(Reason).min(1).max(4),
   })
   .superRefine((ad, ctx) => {
-    const n = ad.asset_ids.length;
-    if (ad.format === "carousel" ? n < 2 : n !== 1) {
-      ctx.addIssue({ code: "custom", path: ["asset_ids"], message: ad.format === "carousel" ? "A carousel needs 2 to 10 assets." : `A ${ad.format} takes exactly 1 asset.` });
+    if (ad.media.format === "collection" && ad.destination.type !== "website") {
+      ctx.addIssue({ code: "custom", path: ["destination"], message: "A collection's products link to a website." });
     }
     const fits: Record<AdDestination["type"], readonly (typeof CALL_TO_ACTIONS)[number][]> = {
       website: ["ORDER_NOW", "SHOP_NOW", "BOOK_NOW", "GET_OFFER", "LEARN_MORE", "SIGN_UP", "CONTACT_US", "GET_DIRECTIONS"],
@@ -99,6 +156,22 @@ export const AdProposal = z
       ctx.addIssue({ code: "custom", path: ["call_to_action"], message: `${ad.call_to_action} doesn't fit a ${ad.destination.type} destination.` });
     }
   });
+
+/** Every asset an ad uses, in order, so the step that makes it in Meta can upload them. */
+export function adAssetIds(m: AdMedia): string[] {
+  const one = (x: { asset_id: string; vertical_asset_id?: string; thumbnail_asset_id?: string }) =>
+    [x.asset_id, x.vertical_asset_id, x.thumbnail_asset_id].filter((v): v is string => !!v);
+  switch (m.format) {
+    case "image":
+      return one(m.image);
+    case "video":
+      return one(m.video);
+    case "carousel":
+      return m.cards.flatMap((c) => one(c.media));
+    case "collection":
+      return [...one(m.cover), ...m.products.map((p) => p.asset_id)];
+  }
+}
 export type AdProposal = z.infer<typeof AdProposal>;
 
 // ---------- Question ----------

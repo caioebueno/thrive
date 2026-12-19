@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { ActionInput } from "../src/journal/entry.js";
-import { AdProposal, parseAnswer, Proposal, QuestionProposal, toolInputSchema } from "../src/proposals/schemas.js";
+import { AdProposal, adAssetIds, parseAnswer, Proposal, QuestionProposal, toolInputSchema } from "../src/proposals/schemas.js";
 
 const ad = {
   type: "ad",
   name: "Lunch combo, photo",
   goal: "sales",
-  format: "photo",
+  media: { format: "image", image: { asset_id: "asset_1" } },
   headline: "Lunch combo, $12",
   primary_text: "Burger, fries and a drink, ready in 10 minutes. Order ahead and skip the line.",
   call_to_action: "ORDER_NOW",
   destination: { type: "website", url: "https://thrivekitchen.com/order" },
-  asset_ids: ["asset_1"],
   audience: { summary: "People within 3 miles at lunch", locations: [{ name: "Thrive Kitchen", latitude: 40.7, longitude: -74, radius_km: 5 }] },
   currency: "USD",
   weekly_budget_cents: 7000,
@@ -24,10 +23,29 @@ describe("ad proposals", () => {
     expect(p.audience).toMatchObject({ age_min: 18, age_max: 65 });
   });
 
-  it("checks assets against the format", () => {
-    expect(AdProposal.safeParse({ ...ad, format: "carousel" }).success).toBe(false);
-    expect(AdProposal.safeParse({ ...ad, format: "carousel", asset_ids: ["a", "b"] }).success).toBe(true);
-    expect(AdProposal.safeParse({ ...ad, asset_ids: ["a", "b"] }).success).toBe(false);
+  it("takes every Meta format", () => {
+    const card = (i: number) => ({ media: { type: "image", asset_id: `a${i}` }, headline: `Card ${i}` });
+    const ok = (media: object) => AdProposal.safeParse({ ...ad, media }).success;
+    expect(ok({ format: "video", video: { asset_id: "v1", vertical_asset_id: "v1_916", thumbnail_asset_id: "t1" } })).toBe(true);
+    expect(ok({ format: "carousel", cards: [card(1), card(2), { media: { type: "video", asset_id: "v" }, headline: "Watch" }] })).toBe(true);
+    expect(ok({ format: "carousel", cards: [card(1)] })).toBe(false);
+    expect(ok({ format: "carousel", cards: Array.from({ length: 11 }, (_, i) => card(i)) })).toBe(false);
+    const product = (i: number) => ({ name: `Pizza ${i}`, asset_id: `p${i}`, price: "$14", link_url: "https://thrivekitchen.com/p" });
+    expect(ok({ format: "collection", cover: { type: "video", asset_id: "v" }, products: [1, 2, 3, 4].map(product) })).toBe(true);
+    expect(ok({ format: "collection", cover: { type: "image", asset_id: "c" }, products: [1, 2, 3].map(product) })).toBe(false);
+    expect(ok({ format: "reel", image: { asset_id: "a" } })).toBe(false);
+    expect(AdProposal.parse(ad).placements).toEqual(["feed", "stories", "reels"]);
+  });
+
+  it("lists every asset an ad uses", () => {
+    expect(adAssetIds({ format: "video", video: { asset_id: "v", vertical_asset_id: "v9", thumbnail_asset_id: "t" } })).toEqual(["v", "v9", "t"]);
+    const c = AdProposal.parse({ ...ad, media: { format: "collection", cover: { type: "image", asset_id: "c" }, products: [1, 2, 3, 4].map((i) => ({ name: `P${i}`, asset_id: `p${i}`, link_url: "https://x.com" })) } });
+    expect(adAssetIds(c.media)).toEqual(["c", "p1", "p2", "p3", "p4"]);
+  });
+
+  it("only links a collection to a website", () => {
+    const media = { format: "collection", cover: { type: "image", asset_id: "c" }, products: [1, 2, 3, 4].map((i) => ({ name: `P${i}`, asset_id: `p${i}`, link_url: "https://x.com" })) };
+    expect(AdProposal.safeParse({ ...ad, media, call_to_action: "CALL_NOW", destination: { type: "call", phone: "+15551234567" } }).success).toBe(false);
   });
 
   it("checks the button against where it goes", () => {
