@@ -121,10 +121,22 @@ async function main(): Promise<void> {
     runs: planRuns,
     business,
     gather,
+    journal,
     model: agentModel,
     costCapMicros: Math.round(e.PLAN_RUN_COST_CAP_USD * 1e6),
   });
-  const metaReads = startMetaReadWorker(e.REDIS_URL, { gather, auth: store, business, meta: metaClient, tokenKey: e.TOKEN_ENC_KEY });
+  const { startPlanRun } = await import("./agents/planRun.js");
+  const metaReads = startMetaReadWorker(e.REDIS_URL, {
+    gather,
+    auth: store,
+    business,
+    meta: metaClient,
+    tokenKey: e.TOKEN_ENC_KEY,
+    // After setup, the agents write the owner's first plan once their Meta history is in.
+    afterRead: async (businessId, trigger) => {
+      if (trigger === "setup") await startPlanRun(planRuns, planRunQueue, businessId, "setup");
+    },
+  });
   const setups = startSetupWorker(e.REDIS_URL, {
     setup,
     auth: store,

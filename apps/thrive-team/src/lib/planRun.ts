@@ -7,7 +7,7 @@ export const STEPS = [
   { short: "Write plans", title: "Writing 4 plans" },
   { short: "Review", title: "Reviewing the plans" },
   { short: "Rewrite best 2", title: "Rewriting the best 2" },
-  { short: "Approve", title: "Waiting for approval" },
+  { short: "Write journal", title: "Writing the owner's journal" },
 ] as const;
 
 export interface Agent {
@@ -37,7 +37,8 @@ export const AGENTS: Agent[] = [
   { id: "reviewer_creative", name: "Creative reviewer", initials: "CR", x: 860, y: 225, doing: "Scoring" },
   { id: "reviewer_budget", name: "Budget reviewer", initials: "BR", x: 860, y: 355, doing: "Scoring" },
   { id: "reviewer_data", name: "Data checker", initials: "DK", x: 860, y: 485, doing: "Checking", web: true },
-  { id: "owner", name: "Owner", initials: "OW", x: 480, y: 530, doing: "Reading" },
+  { id: "writer", name: "Journal writer", initials: "JW", x: 330, y: 540, doing: "Writing" },
+  { id: "owner", name: "Owner", initials: "OW", x: 630, y: 540, doing: "Reading" },
 ];
 
 const BY_ID = new Map(AGENTS.map((a) => [a.id, a]));

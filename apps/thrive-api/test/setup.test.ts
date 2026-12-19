@@ -83,6 +83,9 @@ describe("setting up", () => {
       ],
     });
     expect(t.metaReadIds).toHaveLength(1);
+    // Once it's read, the agents run and their first plan waits in Journal to review.
+    const drafts = await t.journal.store.listByStatus("draft", 10);
+    expect(drafts.map((e) => e.kind)).toEqual(["first_plan"]);
     // ...but the owner keeps seeing Setting up: there's no first plan yet.
     expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "running", error: null });
     expect(t.mem.users.get(userId)!.step).toBe("setting_up");

@@ -28,7 +28,7 @@ async function owner(email = "a@kitchen.com", name = "Thrive Kitchen") {
 /** Runs the agents with another model, straight through, and returns the run and its messages. */
 async function runWith(model: ReturnType<typeof fakeAgentModel>, businessId: string, costCapMicros?: number) {
   const run = await t.planRuns.store.createRun(businessId, "team");
-  await runPlanRun({ runs: t.planRuns.store, business: t.biz.store, gather: (t.app.deps.gather), model: model.model, costCapMicros }, run.id);
+  await runPlanRun({ runs: t.planRuns.store, business: t.biz.store, gather: (t.app.deps.gather), journal: t.journal.store, model: model.model, costCapMicros }, run.id);
   return { run: (await t.planRuns.store.getRun(run.id))!, messages: await t.planRuns.store.listMessages(run.id) };
 }
 
@@ -50,9 +50,9 @@ describe("a plan run", () => {
       stopped_agents: ["planner_local", "planner_retargeting"],
       result: { winner: { agent: "planner_content", version: 2 } },
     });
-    // 15 agent tasks: data collector, 4 plans, 4 reviews, 2 rewrites, 4 reviews of the rewrites, at $0.01 each.
-    expect(t.agents.tasks).toHaveLength(15);
-    expect(run.cost_usd).toBeCloseTo(0.15);
+    // 16 agent tasks: data collector, 4 plans, 4 reviews, 2 rewrites, 4 reviews of the rewrites, the journal writer, at $0.01 each.
+    expect(t.agents.tasks).toHaveLength(16);
+    expect(run.cost_usd).toBeCloseTo(0.16);
 
     const lines = run.messages.map((m: { step: number; from: string; to: string[]; attachment: string | null }) => `${m.step} ${m.from} > ${m.to.join(",")} ${m.attachment ?? ""}`.trim());
     expect(lines).toEqual([
@@ -78,13 +78,24 @@ describe("a plan run", () => {
       "4 reviewer_creative > coordinator Scores",
       "4 reviewer_budget > coordinator Scores",
       "4 reviewer_data > coordinator Scores",
-      "5 coordinator > owner Final plan",
+      "5 coordinator > writer Final plan",
+      "5 writer > coordinator Journal entry",
+      "5 coordinator > owner",
     ]);
-    expect(run.messages.at(-1).text).toBe("content v2 is ready for your approval. It scored 5.0 out of 5.");
+    expect(run.messages.at(-2).text).toBe("Your first plan: a kitchen reel for dinner orders.");
+
+    // The writer's entry waits in Journal to review, as the owner's first plan, with the plan attached to Approve.
+    const review = await t.app.inject({ method: "GET", url: "/v1/team/journal", headers: { cookie } });
+    const [entry] = review.json().entries;
+    expect(review.json().entries).toHaveLength(1);
+    expect(entry).toMatchObject({ kind: "first_plan", status: "draft", plan_run_id: run.id, title: "Your first plan: a kitchen reel for dinner orders." });
+    expect(entry.for_you[0]).toMatchObject({ kind: "new_ad", urgent: true, title: "Approve your first ad", change: { agent: "planner_content", version: 2 } });
+    expect(entry.blocks.map((b: { heading: string }) => b.heading)).toEqual(["The ad", "Each week", "Why this plan"]);
+    expect(run.result.journal_entry_id).toBe(entry.id);
     expect(run.messages[13].text).toMatch(/^You're 1st with 5\.0\. Fix planner_content/);
 
     const list = await t.app.inject({ method: "GET", url: `/v1/team/companies/${user.id}/plan-runs`, headers: { cookie } });
-    expect(list.json().plan_runs).toEqual([expect.objectContaining({ id: run.id, status: "waiting_owner", messages: 23 })]);
+    expect(list.json().plan_runs).toEqual([expect.objectContaining({ id: run.id, status: "waiting_owner", messages: 25 })]);
   });
 
   it("gives every agent the same company brief, and the rewrite only the top 2 plans", async () => {
@@ -96,7 +107,7 @@ describe("a plan run", () => {
     expect(shared.size).toBe(1);
     expect([...shared][0]).toContain("# Thrive Kitchen");
     expect([...shared][0]).toContain("## Data collector's notes\n- Busiest Tuesday to Thursday.");
-    const lastReview = t.agents.tasks.at(-1)!;
+    const lastReview = t.agents.tasks.filter((x) => x.agent.startsWith("reviewer")).at(-1)!;
     expect(lastReview.agent).toBe("reviewer_data");
     expect([...lastReview.prompt.matchAll(/<plan id="/g)]).toHaveLength(2);
     expect(t.agents.tasks.find((x) => x.agent === "planner_local")!.system.role).toContain("Write one ad plan for this business from one angle: place");
@@ -146,7 +157,7 @@ describe("a plan run", () => {
   it("fails clearly without an AI key", async () => {
     const { businessId } = await owner();
     const run = await t.planRuns.store.createRun(businessId, "team");
-    const queue = inlinePlanRunQueue({ runs: t.planRuns.store, business: t.biz.store, gather: t.app.deps.gather, model: null });
+    const queue = inlinePlanRunQueue({ runs: t.planRuns.store, business: t.biz.store, gather: t.app.deps.gather, journal: t.journal.store, model: null });
     await queue.enqueue(run.id);
     await queue.idle();
     expect(await t.planRuns.store.getRun(run.id)).toMatchObject({ status: "failed", error: "not_configured" });
@@ -181,5 +192,21 @@ describe("score cards", () => {
     );
     expect(cards).toHaveLength(1);
     expect(cards[0]!.scores.right_people.score).toBe(5);
+  });
+});
+
+describe("the journal writer", () => {
+  it("writes a daily entry once the owner already has a published first plan, and nothing when it can't write", async () => {
+    const { businessId } = await owner();
+    // A published first plan already.
+    const first = await t.journal.store.saveDraft(businessId, { ...(await import("../src/journal/sample.js")).sampleDaily("2026-01-01"), kind: "first_plan" } as never);
+    if ("entry" in first) await t.journal.store.review(first.entry.id, "published", TEAM_EMAIL, new Date());
+    await runWith(fakeAgentModel(), businessId);
+    const drafts = await t.journal.store.listByStatus("draft", 10);
+    expect(drafts.map((e) => e.kind)).toEqual(["daily"]);
+
+    const { run, messages } = await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { title: "" } : undefined) }), businessId);
+    expect(run).toMatchObject({ status: "waiting_owner", result: { journal_entry_id: null } });
+    expect(messages.at(-1)).toMatchObject({ from: "writer", text: "I couldn't write the entry." });
   });
 });

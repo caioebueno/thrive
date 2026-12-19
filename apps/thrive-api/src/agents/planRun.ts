@@ -9,11 +9,13 @@ import {
   PLANNERS,
   REVIEWERS,
   RUBRIC,
+  SUBMIT_ENTRY,
   SUBMIT_FACTS,
   SUBMIT_PLAN,
   SUBMIT_SCORES,
   planText,
   systemFor,
+  type EntryDraft,
   type FactsNote,
   type Plan,
   type PlannerId,
@@ -24,6 +26,8 @@ import {
 import { emptyUsage, type AgentModel, type AgentOutcome, type AgentUsage } from "./runner.js";
 import { startAgentData, type AgentDataSession } from "./session.js";
 import type { AgentId } from "./tools.js";
+import { EntryInput, type JournalKind } from "../journal/entry.js";
+import { isoDay, type JournalStore } from "../journal/store.js";
 
 // One run of the ad-plan agents. The coordinator is this code: it runs the 5 steps, sends every message (all of
 // them stored, for the run screen), adds up the scores and stops the agents whose plans lose.
@@ -32,7 +36,8 @@ import type { AgentId } from "./tools.js";
 //   2 Write plans      4 planners, each from its own angle, in parallel
 //   3 Review           4 reviewers score every plan on the same 5 questions
 //   4 Rewrite best 2   the top 2 planners fix what reviewers said; the other 2 stop; reviewers score the rewrites
-//   5 Approve          the best plan waits for the owner
+//   5 Write journal    the journal writer turns the best plan into the owner's journal entry, a draft that waits in
+//                      the team's Journal to review; once published, the owner approves the ad there
 //
 // A run only reads data and writes plans. It never creates, changes or pays for an ad.
 
@@ -50,6 +55,8 @@ export interface PlanRunDeps {
   runs: PlanRunStore;
   business: BusinessStore;
   gather: GatherStore;
+  /** Where step 5 saves the owner's journal entry. */
+  journal: JournalStore;
   /** null when ANTHROPIC_API_KEY isn't set: runs fail with not_configured. */
   model: AgentModel | null;
   /** Most a run may spend on models and searches, in millionths of a dollar. */
@@ -227,14 +234,37 @@ export async function runPlanRun(deps: PlanRunDeps, planRunId: string): Promise<
     const final = await review(rewritten);
     const winner = final[0]!;
 
-    // 5. Approve
+    // 5. Write the owner's journal entry
     await goTo(5);
-    await say("coordinator", ["owner"], `${winner.plan.title} is ready for your approval. It scored ${winner.score.toFixed(1)} out of 5.`, "Final plan", winner.plan);
+    await say("coordinator", ["writer"], `Write the owner's journal entry for ${winner.plan.title}.`, "Final plan", winner.plan);
+    const written5 = await work(
+      "writer",
+      brief,
+      `The team picked this plan. 4 reviewers scored it ${winner.score.toFixed(1)} out of 5.\n\n${planText(winner.agent, AGENT_NAMES[winner.agent], winner.plan)}\n\nWrite the owner's journal entry for it, then hand it in with submit_journal_entry.`,
+      SUBMIT_ENTRY,
+    );
+    const draft = parseEntryDraft(written5.output);
+    let entryId: string | null = null;
+    if (!draft) {
+      await say("writer", ["coordinator"], "I couldn't write the entry.", null);
+    } else {
+      const published = await deps.journal.list(run.businessId, { status: "published", take: 60 });
+      const kind: JournalKind = published.some((e) => e.kind === "first_plan") ? "daily" : "first_plan";
+      const saved = await deps.journal.saveDraft(run.businessId, entryFromDraft(draft, winner, { date: isoDay(now()), kind, planRunId: run.id }));
+      if ("conflict" in saved) {
+        await say("writer", ["coordinator"], `${draft.title} The owner already has a published entry for today, so it wasn't saved.`, null);
+      } else {
+        entryId = saved.entry.id;
+        await say("writer", ["coordinator"], draft.title, "Journal entry", { journal_entry_id: entryId });
+        await say("coordinator", ["owner"], "Your entry is in Journal to review. The owner sees it once the team publishes it.", null);
+      }
+    }
     await runs.updateRun(run.id, {
       status: "waiting_owner",
       result: {
         winner: { agent: winner.agent, version: winner.version },
         rounds: [first, final].map((round) => round.map(scoredJson)),
+        journal_entry_id: entryId,
       },
       costMicros: spent,
       usage: Object.fromEntries(usage),
@@ -283,6 +313,51 @@ const PlanSchema = z.object({
 export function parsePlan(raw: unknown): Plan | null {
   const p = PlanSchema.safeParse(raw);
   return p.success ? p.data : null;
+}
+
+const EntryDraftSchema = z.object({
+  title: str(90),
+  summary: str(280),
+  approve_title: str(120),
+  approve_reason: str(600),
+  the_ad: str(600),
+  budget: str(600),
+  why: strList(6, 600),
+});
+
+export function parseEntryDraft(raw: unknown): EntryDraft | null {
+  const p = EntryDraftSchema.safeParse(raw);
+  return p.success && p.data.why.length ? p.data : null;
+}
+
+/**
+ * The entry the owner will read, built around the writer's words: one action asking them to approve the ad (with the
+ * plan attached, for the step that will make it in Meta), then the ad, the weekly money and why.
+ */
+export function entryFromDraft(d: EntryDraft, winner: ScoredPlan, at: { date: string; kind: JournalKind; planRunId: string }): EntryInput {
+  return EntryInput.parse({
+    date: at.date,
+    kind: at.kind,
+    title: d.title,
+    summary: d.summary,
+    plan_run_id: at.planRunId,
+    for_you: [
+      {
+        kind: "new_ad",
+        urgent: true,
+        title: d.approve_title,
+        reason: d.approve_reason,
+        approve_label: "Approve",
+        skip_label: "Not now",
+        change: { plan_run_id: at.planRunId, agent: winner.agent, version: winner.version, plan: winner.plan },
+      },
+    ],
+    blocks: [
+      { type: "text", heading: "The ad", body: d.the_ad },
+      { type: "text", heading: "Each week", body: d.budget },
+      d.why.length >= 2 ? { type: "text", heading: "Why this plan", items: d.why } : { type: "text", heading: "Why this plan", body: d.why[0] },
+    ],
+  });
 }
 
 const FactsNoteSchema = z.object({ summary: strList(8, 300), filled: strList(20, 300).catch([]), still_unknown: strList(20, 200).catch([]) });

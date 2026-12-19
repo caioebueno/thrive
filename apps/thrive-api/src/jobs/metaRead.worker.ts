@@ -27,6 +27,8 @@ export interface MetaReadDeps {
   tokenKey: string;
   now?: () => Date;
   log?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
+  /** Called once a read ends, done or failed, with what started it. Setup uses it to start the first plan run. */
+  afterRead?: (businessId: string, trigger: string) => Promise<void>;
 }
 
 /** How far back insights go. Meta keeps 37 months; asking for more is an error. */
@@ -58,6 +60,14 @@ export async function startMetaRead(gather: GatherStore, queue: MetaReadQueue, b
 }
 
 export async function runMetaRead(deps: MetaReadDeps, metaReadId: string): Promise<void> {
+  const read = await deps.gather.getMetaRead(metaReadId);
+  if (!read || (read.status !== "queued" && read.status !== "running")) return;
+  await readMeta(deps, metaReadId);
+  // A failed read still leads on: the agents plan with what we have.
+  await deps.afterRead?.(read.businessId, read.trigger).catch((err) => deps.log?.warn({ err, metaReadId }, "after meta read failed"));
+}
+
+async function readMeta(deps: MetaReadDeps, metaReadId: string): Promise<void> {
   const { gather, log } = deps;
   const now = () => deps.now?.() ?? new Date();
   const read = await gather.getMetaRead(metaReadId);
