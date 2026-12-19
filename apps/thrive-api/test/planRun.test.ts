@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { inlinePlanRunQueue, parseScores, runPlanRun } from "../src/agents/planRun.js";
-import { cookieFrom, fakeAgentModel, fakePlan, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
+import { cookieFrom, fakeAgentModel, fakeEntryDraft, fakePlan, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
 
@@ -208,5 +208,51 @@ describe("the journal writer", () => {
     const { run, messages } = await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { title: "" } : undefined) }), businessId);
     expect(run).toMatchObject({ status: "waiting_owner", result: { journal_entry_id: null } });
     expect(messages.at(-1)).toMatchObject({ from: "writer", text: "I couldn't write the entry." });
+  });
+
+  it("hands in the ad on our ad schema, and the owner sees it as a preview of the real ad", async () => {
+    const { businessId } = await owner();
+    const gather = t.app.deps.gather;
+    await gather.addAssets(businessId, "crawl", {}, [
+      { kind: "photo", url: "https://thrivekitchen.com/tacos.jpg", description: "Tacos on the line" },
+      { kind: "logo", url: "https://thrivekitchen.com/logo.png" },
+    ]);
+    const photo = (await gather.listAssets(businessId)).find((a) => a.kind === "photo")!;
+    const ad = {
+      type: "ad",
+      name: "Taco reel",
+      goal: "sales",
+      media: { format: "image", image: { asset_id: photo.id } },
+      primary_text: "Fresh tacos tonight. Order ahead and skip the line.",
+      headline: "2-for-1 tacos",
+      call_to_action: "ORDER_NOW",
+      destination: { type: "website", url: "https://thrivekitchen.com/order" },
+      audience: { summary: "People within 3 miles", locations: [{ name: "Thrive Kitchen", latitude: 28.56, longitude: -81.58, radius_km: 5 }] },
+      currency: "USD",
+      weekly_budget_cents: 15000,
+      why: ["Past ad 'Taco Tuesday' cost $8.57 per result."],
+    };
+    await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { ...fakeEntryDraft(), ad } : undefined) }), businessId);
+    const [draft] = await t.journal.store.listByStatus("draft", 10);
+    const action = draft!.actions[0]!;
+    expect(action.preview).toMatchObject({
+      type: "ad_preview",
+      page_name: "Thrive Kitchen",
+      page_image_url: "https://thrivekitchen.com/logo.png",
+      headline: "2-for-1 tacos",
+      cta_label: "Order now",
+      media: { format: "image", main: { image_url: "https://thrivekitchen.com/tacos.jpg" } },
+    });
+    expect(action.change).toMatchObject({ proposal: { type: "ad", name: "Taco reel" }, agent: "planner_content", version: 2 });
+    expect(draft!.blocks as unknown[]).toEqual([]);
+  });
+
+  it("falls back to the written ad when the writer's ad uses a photo we don't have", async () => {
+    const { businessId } = await owner();
+    const ad = { type: "ad", name: "Made up", goal: "sales", media: { format: "image", image: { asset_id: "nope" } } };
+    await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { ...fakeEntryDraft(), ad } : undefined) }), businessId);
+    const [draft] = await t.journal.store.listByStatus("draft", 10);
+    expect(draft!.actions[0]!.preview ?? null).toBeNull();
+    expect((draft!.blocks as { heading?: string }[]).map((b) => (b as { heading?: string }).heading)).toEqual(["The ad", "Each week", "Why this plan"]);
   });
 });

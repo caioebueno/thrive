@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { AdProposal, toolInputSchema } from "../proposals/schemas.js";
 import type { AgentId } from "./tools.js";
 
 // What each ad-plan agent is told, and the forms they hand their work back on. The coordinator is code, not a model:
@@ -80,7 +81,7 @@ function roleText(agent: AgentId): string {
     return `${AGENT_NAMES[agent]}. Score each plan you're given on the 5 questions, 1 (poor) to 5 (great), with a one-sentence reason each, and give each plan the one change that would improve it most. Your focus is ${REVIEWER_LENS[agent as ReviewerId]} Be strict and fair: a 5 should be rare.`;
   }
   if (agent === "writer") {
-    return "Journal writer. Turn the plan the team picked into the owner's journal entry: what we found, what the ad will be, what it costs each week, and why, then ask the owner to approve the ad. The owner runs a small business and reads this on their phone. Write like a person who works for them: plain words, short sentences, no ad terms (no CTR, ROAS, CPM, audience, campaign, ad set, conversion). Use only what the plan and our data say. Never promise results.";
+    return "Journal writer. Turn the plan the team picked into the owner's journal entry: what we found, what the ad will be, what it costs each week, and why, then ask the owner to approve the ad. The owner runs a small business and reads this on their phone. Write like a person who works for them: plain words, short sentences, no ad terms (no CTR, ROAS, CPM, audience, campaign, ad set, conversion). Use only what the plan and our data say. Never promise results. Also fill in the ad itself, in the ad field, exactly as it will run in Meta: the plan's words, a format that fits the photos and videos we have (asset ids only from find_assets, never made up), where a tap goes (the website or ordering link, phone number or messages from the brief), the area, and the weekly budget in cents. The owner sees it as a preview of the real ad.";
   }
   return "Coordinator.";
 }
@@ -144,8 +145,9 @@ export const SUBMIT_ENTRY: Anthropic.Beta.BetaTool = {
       the_ad: { type: "string", description: "What the ad shows and says, in 1 to 3 sentences." },
       budget: { type: "string", description: "How the weekly budget is spent, in 1 or 2 sentences." },
       why: { type: "array", items: { type: "string" }, description: "2 to 4 reasons, each one sentence, with the number from our data when there is one." },
+      ad: { ...toolInputSchema(AdProposal), description: "The ad exactly as it will run in Meta, built from the plan. The owner sees it as a preview." },
     },
-    required: ["title", "summary", "approve_title", "approve_reason", "the_ad", "budget", "why"],
+    required: ["title", "summary", "approve_title", "approve_reason", "the_ad", "budget", "why", "ad"],
   },
 };
 

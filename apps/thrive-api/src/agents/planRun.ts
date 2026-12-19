@@ -27,6 +27,9 @@ import { emptyUsage, type AgentModel, type AgentOutcome, type AgentUsage } from 
 import { startAgentData, type AgentDataSession } from "./session.js";
 import type { AgentId } from "./tools.js";
 import { EntryInput, type JournalKind } from "../journal/entry.js";
+import { adPreviewFromProposal } from "../proposals/preview.js";
+import { AdProposal, adAssetIds } from "../proposals/schemas.js";
+import type { CompanyData } from "./companyData.js";
 import { isoDay, type JournalStore } from "../journal/store.js";
 
 // One run of the ad-plan agents. The coordinator is this code: it runs the 5 steps, sends every message (all of
@@ -250,7 +253,12 @@ export async function runPlanRun(deps: PlanRunDeps, planRunId: string): Promise<
     } else {
       const published = await deps.journal.list(run.businessId, { status: "published", take: 60 });
       const kind: JournalKind = published.some((e) => e.kind === "first_plan") ? "daily" : "first_plan";
-      const saved = await deps.journal.saveDraft(run.businessId, entryFromDraft(draft, winner, { date: isoDay(now()), kind, planRunId: run.id }));
+      const ad = parseAd((written5.output as { ad?: unknown } | null)?.ad, session.data);
+      if ("problem" in ad) log?.warn({ planRunId, problem: ad.problem }, "journal writer's ad didn't fit the ad schema; the entry shows it as text");
+      const saved = await deps.journal.saveDraft(
+        run.businessId,
+        entryFromDraft(draft, winner, { date: isoDay(now()), kind, planRunId: run.id }, "ad" in ad ? { ad: ad.ad, data: session.data } : undefined),
+      );
       if ("conflict" in saved) {
         await say("writer", ["coordinator"], `${draft.title} The owner already has a published entry for today, so it wasn't saved.`, null);
       } else {
@@ -330,11 +338,43 @@ export function parseEntryDraft(raw: unknown): EntryDraft | null {
   return p.success && p.data.why.length ? p.data : null;
 }
 
+/** The writer's ad, checked against our ad schema and against the photos and videos this business really has. */
+export function parseAd(raw: unknown, data: CompanyData): { ad: AdProposal } | { problem: string } {
+  const p = AdProposal.safeParse(raw);
+  if (!p.success) return { problem: p.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+  const known = new Set(data.assets.map((a) => a.id));
+  const unknown = adAssetIds(p.data.media).filter((id) => !known.has(id));
+  if (unknown.length) return { problem: `unknown asset ids: ${unknown.join(", ")}` };
+  return { ad: p.data };
+}
+
+/** The Page the ad runs as: the business's Facebook or Instagram name, else its own name; its logo when we have one. */
+function pageFor(data: CompanyData): { pageName: string; pageImageUrl: string | null } {
+  const social = ["facebook", "instagram"].map((n) => data.socialAccounts.find((s) => s.network === n && s.name)).find(Boolean);
+  const logo = data.assets.find((a) => a.kind === "logo");
+  return { pageName: social?.name ?? data.name, pageImageUrl: logo?.url ?? null };
+}
+
 /**
  * The entry the owner will read, built around the writer's words: one action asking them to approve the ad (with the
- * plan attached, for the step that will make it in Meta), then the ad, the weekly money and why.
+ * plan attached, for the step that will make it in Meta), then the ad, the weekly money and why. When the writer's ad
+ * fits our ad schema, the action carries it and shows it as a preview of the real ad, which already says who sees it,
+ * the weekly money and why, so the text blocks are left out.
  */
-export function entryFromDraft(d: EntryDraft, winner: ScoredPlan, at: { date: string; kind: JournalKind; planRunId: string }): EntryInput {
+export function entryFromDraft(
+  d: EntryDraft,
+  winner: ScoredPlan,
+  at: { date: string; kind: JournalKind; planRunId: string },
+  withAd?: { ad: AdProposal; data: CompanyData },
+): EntryInput {
+  const run = { plan_run_id: at.planRunId, agent: winner.agent, version: winner.version, plan: winner.plan };
+  const preview = withAd
+    ? adPreviewFromProposal(withAd.ad, {
+        ...pageFor(withAd.data),
+        assetUrl: (id) => withAd.data.assets.find((a) => a.id === id)?.url,
+        weeklyBudgetCents: withAd.data.weeklyBudgetCents,
+      })
+    : undefined;
   return EntryInput.parse({
     date: at.date,
     kind: at.kind,
@@ -349,14 +389,16 @@ export function entryFromDraft(d: EntryDraft, winner: ScoredPlan, at: { date: st
         reason: d.approve_reason,
         approve_label: "Approve",
         skip_label: "Not now",
-        change: { plan_run_id: at.planRunId, agent: winner.agent, version: winner.version, plan: winner.plan },
+        ...(withAd ? { preview, change: { proposal: withAd.ad, ...run } } : { change: run }),
       },
     ],
-    blocks: [
-      { type: "text", heading: "The ad", body: d.the_ad },
-      { type: "text", heading: "Each week", body: d.budget },
-      d.why.length >= 2 ? { type: "text", heading: "Why this plan", items: d.why } : { type: "text", heading: "Why this plan", body: d.why[0] },
-    ],
+    blocks: withAd
+      ? []
+      : [
+          { type: "text", heading: "The ad", body: d.the_ad },
+          { type: "text", heading: "Each week", body: d.budget },
+          d.why.length >= 2 ? { type: "text", heading: "Why this plan", items: d.why } : { type: "text", heading: "Why this plan", body: d.why[0] },
+        ],
   });
 }
 
