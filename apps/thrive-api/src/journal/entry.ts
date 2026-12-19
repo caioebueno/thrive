@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Proposal, PROPOSAL_FOR_ACTION } from "../proposals/schemas.js";
 
 // A journal entry: what the owner reads each day. The agents write it, the team approves it, the owner's
 // journal page draws it. Blocks hold what the page shows, ready to draw: words as written, numbers as display
@@ -162,6 +163,20 @@ export const ActionInput = z.object({
   preview: z.union([MoneySplitBlock, AdCardBlock]).optional(),
   /** What Approve changes in Meta, for the step that will make the change. Not shown to the owner. */
   change: z.record(z.string(), z.unknown()).default({}),
+}).transform((a, ctx) => {
+  // change.proposal, when there is one, is the typed proposal (src/proposals/schemas.ts) for the action's kind.
+  if (a.change.proposal === undefined) return a;
+  const want = PROPOSAL_FOR_ACTION[a.kind as keyof typeof PROPOSAL_FOR_ACTION] as string | undefined;
+  const p = Proposal.safeParse(a.change.proposal);
+  if (!p.success) {
+    for (const i of p.error.issues) ctx.addIssue({ code: "custom", path: ["change", "proposal", ...i.path.map(String)], message: i.message });
+    return z.NEVER;
+  }
+  if (p.data.type !== want) {
+    ctx.addIssue({ code: "custom", path: ["change", "proposal", "type"], message: want ? `A ${a.kind} action carries a ${want} proposal.` : `A ${a.kind} action carries no proposal.` });
+    return z.NEVER;
+  }
+  return { ...a, change: { ...a.change, proposal: p.data } };
 });
 export type ActionInput = z.infer<typeof ActionInput>;
 
