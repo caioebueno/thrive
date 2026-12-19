@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger, FastifyInstance, FastifyPluginAsync } from "fastify";
 import { ApiError } from "../lib/errors.js";
 import { back, canGoBack, requireStep } from "../lib/onboarding.js";
+import { shownStep } from "../lib/shownStep.js";
 import type { SetupRecord } from "../lib/setupStore.js";
 import { requireUserId } from "../lib/session.js";
 import type { SetupError } from "../jobs/setup.worker.js";
@@ -67,7 +68,8 @@ export const setupRoutes: FastifyPluginAsync = async (app) => {
       s = { ...s, status: "failed", error: "stalled" };
     }
 
-    const status = me.step === "ready" ? "ready" : s?.status === "failed" ? "failed" : "running";
+    const step = await shownStep(app.deps.journal, me.step, me.business?.id ?? null);
+    const status = step === "ready" ? "ready" : s?.status === "failed" ? "failed" : "running";
     const code = (s?.error ?? "unknown") as SetupError;
     return {
       status,
