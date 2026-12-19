@@ -255,9 +255,10 @@ export async function runPlanRun(deps: PlanRunDeps, planRunId: string): Promise<
       const kind: JournalKind = published.some((e) => e.kind === "first_plan") ? "daily" : "first_plan";
       const ad = parseAd((written5.output as { ad?: unknown } | null)?.ad, session.data);
       if ("problem" in ad) log?.warn({ planRunId, problem: ad.problem }, "journal writer's ad didn't fit the ad schema; the entry shows it as text");
+      else if (!ad.ready) log?.info({ planRunId, missing: ad.missing, fixed: ad.fixed }, "journal writer's ad shows as a preview but isn't ready for Meta yet");
       const saved = await deps.journal.saveDraft(
         run.businessId,
-        entryFromDraft(draft, winner, { date: isoDay(now()), kind, planRunId: run.id }, "ad" in ad ? { ad: ad.ad, data: session.data } : undefined),
+        entryFromDraft(draft, winner, { date: isoDay(now()), kind, planRunId: run.id }, "ad" in ad ? { ...ad, data: session.data } : undefined),
       );
       if ("conflict" in saved) {
         await say("writer", ["coordinator"], `${draft.title} The owner already has a published entry for today, so it wasn't saved.`, null);
@@ -338,14 +339,83 @@ export function parseEntryDraft(raw: unknown): EntryDraft | null {
   return p.success && p.data.why.length ? p.data : null;
 }
 
-/** The writer's ad, checked against our ad schema and against the photos and videos this business really has. */
-export function parseAd(raw: unknown, data: CompanyData): { ad: AdProposal } | { problem: string } {
-  const p = AdProposal.safeParse(raw);
-  if (!p.success) return { problem: p.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+export interface WriterAd {
+  ad: AdProposal;
+  /** True when the ad can go to Meta as it is: it passed our schema untouched and every photo or video is stored. */
+  ready: boolean;
+  /** Asset ids the ad names that we don't have yet, like a video the owner still has to send. */
+  missing: string[];
+  /** What we had to fix for the preview, when the writer's ad didn't fit the schema as handed in. */
+  fixed: string[];
+}
+
+/** Cuts words to n characters at a word break, so nothing ends mid-word. */
+const cut = (v: unknown, n: number) => {
+  if (typeof v !== "string" || v.trim().length <= n) return v;
+  const head = v.trim().slice(0, n + 1);
+  const space = head.lastIndexOf(" ");
+  return (space > n / 2 ? head.slice(0, space) : head.slice(0, n)).replace(/[\s,;:–-]+$/, "");
+};
+
+/**
+ * Small, safe fixes so a nearly right ad still shows as a preview: words cut to Meta's lengths, at most 4 reasons,
+ * and a stand-in area when the writer couldn't place the business on a map. A fixed ad is shown, never sent to Meta.
+ */
+function mendAd(raw: unknown): { ad: Record<string, unknown>; fixed: string[] } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const ad = structuredClone(raw) as Record<string, any>;
+  const fixed: string[] = [];
+  const trim = (obj: Record<string, any> | undefined, key: string, n: number, label: string) => {
+    if (!obj) return;
+    const v = cut(obj[key], n);
+    if (v !== obj[key]) {
+      obj[key] = v;
+      fixed.push(`${label} cut to ${n} characters`);
+    }
+  };
+  trim(ad, "name", 120, "name");
+  trim(ad, "primary_text", 125, "primary_text");
+  trim(ad, "headline", 40, "headline");
+  trim(ad, "description", 30, "description");
+  if (Array.isArray(ad.media?.cards)) for (const c of ad.media.cards) {
+    trim(c, "headline", 40, "card headline");
+    trim(c, "description", 20, "card description");
+  }
+  if (Array.isArray(ad.why) && ad.why.length > 4) {
+    ad.why = ad.why.slice(0, 4);
+    fixed.push("why cut to 4 reasons");
+  }
+  if (typeof ad.why === "string") ad.why = [ad.why];
+  const aud = ad.audience && typeof ad.audience === "object" ? ad.audience : (ad.audience = { summary: "People nearby" });
+  if (!AdProposal.safeParse({ ...ad, audience: { ...aud } }).success) {
+    const locs = Array.isArray(aud.locations) ? aud.locations : [];
+    const okLoc = (l: any) => typeof l?.latitude === "number" && typeof l?.longitude === "number" && typeof l?.radius_km === "number";
+    if (!locs.length || !locs.every(okLoc)) {
+      aud.locations = [{ name: String(locs[0]?.name ?? aud.summary ?? "Nearby").slice(0, 120), latitude: 0, longitude: 0, radius_km: 5 }];
+      fixed.push("area has no map point yet");
+    }
+  }
+  return { ad, fixed };
+}
+
+/**
+ * The writer's ad, checked against our ad schema and against the photos and videos this business really has. A photo
+ * or video we don't have yet still shows, as an empty frame, so the owner sees the ad and what's missing.
+ */
+export function parseAd(raw: unknown, data: CompanyData): WriterAd | { problem: string } {
+  let p = AdProposal.safeParse(raw);
+  let fixed: string[] = [];
+  if (!p.success) {
+    const first = p.error.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    const mended = mendAd(raw);
+    if (!mended) return { problem: first };
+    p = AdProposal.safeParse(mended.ad);
+    if (!p.success) return { problem: first };
+    fixed = mended.fixed;
+  }
   const known = new Set(data.assets.map((a) => a.id));
-  const unknown = adAssetIds(p.data.media).filter((id) => !known.has(id));
-  if (unknown.length) return { problem: `unknown asset ids: ${unknown.join(", ")}` };
-  return { ad: p.data };
+  const missing = adAssetIds(p.data.media).filter((id) => !known.has(id));
+  return { ad: p.data, ready: !fixed.length && !missing.length, missing, fixed };
 }
 
 /** The Page the ad runs as: the business's Facebook or Instagram name, else its own name; its logo when we have one. */
@@ -365,7 +435,7 @@ export function entryFromDraft(
   d: EntryDraft,
   winner: ScoredPlan,
   at: { date: string; kind: JournalKind; planRunId: string },
-  withAd?: { ad: AdProposal; data: CompanyData },
+  withAd?: WriterAd & { data: CompanyData },
 ): EntryInput {
   const run = { plan_run_id: at.planRunId, agent: winner.agent, version: winner.version, plan: winner.plan };
   const preview = withAd
@@ -389,7 +459,15 @@ export function entryFromDraft(
         reason: d.approve_reason,
         approve_label: "Approve",
         skip_label: "Not now",
-        ...(withAd ? { preview, change: { proposal: withAd.ad, ...run } } : { change: run }),
+        ...(withAd
+          ? {
+              preview,
+              // Only an ad that can go to Meta as it is becomes the proposal; otherwise it waits as a draft with what's missing.
+              change: withAd.ready
+                ? { proposal: withAd.ad, ...run }
+                : { ad_draft: withAd.ad, ad_missing_assets: withAd.missing, ad_fixed: withAd.fixed, ...run },
+            }
+          : { change: run }),
       },
     ],
     blocks: withAd

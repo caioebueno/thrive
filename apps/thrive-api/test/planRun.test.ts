@@ -247,12 +247,39 @@ describe("the journal writer", () => {
     expect(draft!.blocks as unknown[]).toEqual([]);
   });
 
-  it("falls back to the written ad when the writer's ad uses a photo we don't have", async () => {
+  it("still shows the ad when its video isn't in yet or it has no map point, but keeps it as a draft, not a proposal", async () => {
+    const { businessId } = await owner();
+    const ad = {
+      type: "ad",
+      name: "Pizza video",
+      goal: "sales",
+      media: { format: "video", video: { asset_id: "needed" } },
+      primary_text: "Chicken, bacon and cream cheese on a crispy Brazilian crust. Open 6 to 10 PM. $0 delivery fee on your first DoorDash order. Tap to order.",
+      headline: "Order on DoorDash",
+      call_to_action: "ORDER_NOW",
+      destination: { type: "website", url: "https://www.doordash.com/store/thrive-kitchen" },
+      audience: { summary: "People in Winter Garden at dinner time", locations: [{ name: "Winter Garden" }] },
+      currency: "USD",
+      weekly_budget_cents: 10000,
+      why: ["You've never run an ad."],
+    };
+    await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { ...fakeEntryDraft(), ad } : undefined) }), businessId);
+    const [draft] = await t.journal.store.listByStatus("draft", 10);
+    const action = draft!.actions[0]!;
+    expect(action.preview).toMatchObject({ type: "ad_preview", headline: "Order on DoorDash", domain: "doordash.com", media: { format: "video" } });
+    expect((action.preview as { primary_text: string }).primary_text).toBe("Chicken, bacon and cream cheese on a crispy Brazilian crust. Open 6 to 10 PM. $0 delivery fee on your first DoorDash order.");
+    expect(action.change).not.toHaveProperty("proposal");
+    expect(action.change).toMatchObject({ ad_draft: { name: "Pizza video" }, ad_missing_assets: ["needed"] });
+    expect((action.change as { ad_fixed: string[] }).ad_fixed).toEqual(["primary_text cut to 125 characters", "area has no map point yet"]);
+    expect(draft!.blocks as unknown[]).toEqual([]);
+  });
+
+  it("falls back to the written ad when the writer's ad is missing what a preview needs", async () => {
     const { businessId } = await owner();
     const ad = { type: "ad", name: "Made up", goal: "sales", media: { format: "image", image: { asset_id: "nope" } } };
     await runWith(fakeAgentModel({ answer: (task) => (task.agent === "writer" ? { ...fakeEntryDraft(), ad } : undefined) }), businessId);
     const [draft] = await t.journal.store.listByStatus("draft", 10);
     expect(draft!.actions[0]!.preview ?? null).toBeNull();
-    expect((draft!.blocks as { heading?: string }[]).map((b) => (b as { heading?: string }).heading)).toEqual(["The ad", "Each week", "Why this plan"]);
+    expect((draft!.blocks as { heading?: string }[]).map((b) => b.heading)).toEqual(["The ad", "Each week", "Why this plan"]);
   });
 });
