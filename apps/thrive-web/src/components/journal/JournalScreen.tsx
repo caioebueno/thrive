@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { JournalAction, JournalEntry, JournalPage } from "@/lib/journal";
-import { AdCardView, Blocks, CheckIcon, MoneySplitView, TrendIcon } from "./Blocks";
+import { AdCardView, AdPreviewView, Blocks, CheckIcon, MoneySplitView, TrendIcon } from "./Blocks";
 import s from "./journal.module.css";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -83,6 +83,7 @@ function Action({ action, onAnswered }: { action: JournalAction; onAnswered: (a:
           </div>
         )}
         {action.preview?.type === "ad_card" && <AdCardView block={action.preview} />}
+        {action.preview?.type === "ad_preview" && <AdPreviewView block={action.preview} />}
         <div className={s.buttons}>
           <button type="button" className={`${s.b} ${s.bp}`} disabled={busy !== null} onClick={() => answer("approve")}>
             {busy === "approve" && <span className={s.spin} aria-hidden="true" />}

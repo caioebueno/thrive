@@ -1,6 +1,6 @@
 import type { JournalEntry } from "@/lib/journal";
 import { dayParts } from "@/lib/journal";
-import { AdCardView, Blocks, MoneySplitView, TrendIcon } from "./Blocks";
+import { AdCardView, AdPreviewView, Blocks, MoneySplitView, TrendIcon } from "./Blocks";
 import s from "./journal.module.css";
 import r from "./review.module.css";
 
@@ -42,6 +42,7 @@ export function EntryPreview({ entry }: { entry: JournalEntry }) {
                       </div>
                     )}
                     {a.preview?.type === "ad_card" && <AdCardView block={a.preview} />}
+                    {a.preview?.type === "ad_preview" && <AdPreviewView block={a.preview} />}
                     <div className={s.buttons} aria-hidden="true">
                       <span className={`${s.b} ${s.bp}`}>{a.approve_label}</span>
                       {a.skip_label && <span className={`${s.b} ${s.bq}`}>{a.skip_label}</span>}

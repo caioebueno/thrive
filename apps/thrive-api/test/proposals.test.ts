@@ -113,3 +113,48 @@ describe("tool schemas", () => {
     expect(Proposal.options).toHaveLength(5);
   });
 });
+
+describe("ad previews", () => {
+  it("draws every format, with the details in plain words", async () => {
+    const { adPreviewFromProposal } = await import("../src/proposals/preview.js");
+    const { sampleAdProposal } = await import("../src/journal/sample.js");
+    const urls: Record<string, string> = { sample_lunch: "https://cdn.example.com/lunch.jpg", sample_video: "https://cdn.example.com/lunch.mp4" };
+    const ctx = { pageName: "Thrive Kitchen", assetUrl: (id: string) => urls[id], weeklyBudgetCents: 12000 };
+
+    const image = adPreviewFromProposal(sampleAdProposal("image"), ctx);
+    expect(image).toMatchObject({ type: "ad_preview", cta_label: "Order now", domain: "thrivekitchen.com", media: { format: "image", main: { image_url: urls.sample_lunch } } });
+    expect(image.details.map((d) => [d.label, d.value])).toEqual([
+      ["Who sees it", "People within 3 miles of 412 Main St, ages 18 to 65+"],
+      ["When they tap Order now", "Your page opens: thrivekitchen.com/order"],
+      ["Each week", "$70, about $10 a day"],
+      ["What we'll count", "Orders from the ad"],
+      ["Shows in", "Feed, Stories and Reels on Instagram and Facebook"],
+    ]);
+    expect(image.details[2]!.note).toContain("$120 weekly budget");
+
+    expect(adPreviewFromProposal(sampleAdProposal("video"), ctx).media).toEqual({ format: "video", main: { image_url: urls.sample_lunch, video: { video_url: urls.sample_video } } });
+    const carousel = adPreviewFromProposal(sampleAdProposal("carousel"), ctx).media;
+    expect(carousel.format === "carousel" && carousel.cards.map((c) => c.headline)).toEqual(["Burger combo", "Chicken wrap", "Harvest salad"]);
+    const collection = adPreviewFromProposal(sampleAdProposal("collection"), ctx);
+    expect(collection.media).toMatchObject({ format: "collection", product_count: 4 });
+    expect(collection.details[1]!.label).toBe("When they tap a product");
+  });
+
+  it("leaves out urls that aren't https", async () => {
+    const { adPreviewFromProposal } = await import("../src/proposals/preview.js");
+    const { sampleAdProposal } = await import("../src/journal/sample.js");
+    const p = adPreviewFromProposal(sampleAdProposal("image"), { pageName: "T", assetUrl: () => "http://plain.example.com/a.jpg" });
+    expect(p.media).toEqual({ format: "image", main: {} });
+    expect(p.details[2]!.note).toBe("We never spend more than this.");
+  });
+
+  it("makes a first-plan entry the journal takes", async () => {
+    const { EntryInput } = await import("../src/journal/entry.js");
+    const { sampleFirstPlan } = await import("../src/journal/sample.js");
+    for (const f of ["image", "video", "carousel", "collection"] as const) {
+      const e = EntryInput.parse(sampleFirstPlan("2026-12-19", f));
+      expect(e.for_you[0]!.preview).toMatchObject({ type: "ad_preview", media: { format: f } });
+      expect(e.for_you[0]!.change.proposal).toMatchObject({ type: "ad" });
+    }
+  });
+});

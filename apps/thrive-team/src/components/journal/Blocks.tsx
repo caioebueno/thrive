@@ -1,7 +1,7 @@
 // Copied from thrive-web/src/components/journal/Blocks.tsx so the team sees entries exactly as owners do. Keep the two in step.
 import type { ReactNode } from "react";
 import { formatMoney, moneyFormat } from "@/lib/money";
-import type { AdCard, AdStatus, Block, Callout, MoneySplit, Tone } from "@/lib/journal";
+import type { AdCard, AdPreview, AdPreviewMedia, AdStatus, Block, Callout, MoneySplit, Tone } from "@/lib/journal";
 import s from "./journal.module.css";
 
 // One component per journal block, drawn as in the Journal elements board. Every block takes the entry's width.
@@ -404,6 +404,9 @@ function BlockView({ block }: { block: Block }) {
     case "ad_card":
       return <AdCardView block={block} />;
 
+    case "ad_preview":
+      return <AdPreviewView block={block} />;
+
     case "ad_ranking":
       return (
         <Figure caption={block.caption}>
@@ -500,5 +503,197 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
         <BlockView key={i} block={b} />
       ))}
     </>
+  );
+}
+
+// ---------- New ad preview ----------
+
+type PreviewMedia = AdPreviewMedia;
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+}
+
+function PlayMark() {
+  return (
+    <span className={s.play} aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor">
+        <path d="M7 4.5v11l9-5.5z" />
+      </svg>
+    </span>
+  );
+}
+
+/** A picture or video at a fixed shape. No url draws an empty box. */
+function Media({ m, ratio, label }: { m: PreviewMedia; ratio: string; label: string }) {
+  const style = { aspectRatio: ratio };
+  if (m.video?.video_url) {
+    return <video className={s.media} style={style} src={m.video.video_url} poster={m.image_url} controls muted playsInline preload="none" aria-label={label} />;
+  }
+  return (
+    <span className={s.mediaBox} style={style}>
+      {m.image_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className={s.media} src={m.image_url} alt={label} />
+      ) : (
+        <span className={s.mediaEmpty} role="img" aria-label={`${label}, not loaded yet`}>
+          <ImageIcon />
+        </span>
+      )}
+      {m.video && <PlayMark />}
+      {m.video?.duration && <span className={s.duration}>{m.video.duration}</span>}
+    </span>
+  );
+}
+
+function PageHead({ block, small }: { block: AdPreview; small?: boolean }) {
+  return (
+    <div className={small ? `${s.feedHead} ${s.feedHeadSmall}` : s.feedHead}>
+      {block.page_image_url ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className={s.avatar} src={block.page_image_url} alt="" />
+      ) : (
+        <span className={s.avatar} aria-hidden="true">
+          {initials(block.page_name)}
+        </span>
+      )}
+      <span className={s.stack}>
+        <span className={s.pageName}>{block.page_name}</span>
+        <span className={s.sponsored}>Sponsored</span>
+      </span>
+    </div>
+  );
+}
+
+function FeedFoot({ block }: { block: AdPreview }) {
+  return (
+    <div className={s.feedFoot}>
+      <span className={s.stack} style={{ flex: 1, minWidth: 0 }}>
+        {block.domain && <span className={s.domain}>{block.domain}</span>}
+        <span className={s.feedHeadline}>{block.headline}</span>
+        {block.description && <span className={s.feedDesc}>{block.description}</span>}
+      </span>
+      <span className={s.cta}>{block.cta_label}</span>
+    </div>
+  );
+}
+
+function FeedBody({ block }: { block: AdPreview }) {
+  const m = block.media;
+  switch (m.format) {
+    case "image":
+    case "video":
+      return (
+        <>
+          <Media m={m.main} ratio="1 / 1" label={m.format === "video" ? "The ad's video" : "The ad's picture"} />
+          <FeedFoot block={block} />
+        </>
+      );
+    case "carousel":
+      return (
+        <div className={s.cards} tabIndex={0} role="group" aria-label={`${m.cards.length} cards, scroll to see them all`}>
+          {m.cards.map((c, i) => (
+            <div key={i} className={s.card}>
+              <Media m={c} ratio="1 / 1" label={`Card ${i + 1}: ${c.headline}`} />
+              <div className={s.cardFoot}>
+                <span className={s.stack} style={{ flex: 1, minWidth: 0 }}>
+                  <span className={s.feedHeadline}>{c.headline}</span>
+                  {c.description && <span className={s.feedDesc}>{c.description}</span>}
+                </span>
+                <span className={`${s.cta} ${s.ctaSmall}`}>{block.cta_label}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    case "collection":
+      return (
+        <>
+          <Media m={m.cover} ratio="16 / 9" label="The ad's cover" />
+          <div className={s.products}>
+            {m.products.slice(0, 3).map((p, i) => (
+              <div key={i} className={s.stack}>
+                <Media m={p} ratio="1 / 1" label={p.name} />
+                <span className={s.price}>{p.price ?? p.name}</span>
+              </div>
+            ))}
+          </div>
+          <div className={s.feedFoot}>
+            <span className={s.feedHeadline}>See all {m.product_count}</span>
+          </div>
+        </>
+      );
+  }
+}
+
+/** The first picture of the ad, cut 9:16 for stories and reels. */
+function verticalMedia(m: AdPreview["media"]): PreviewMedia {
+  switch (m.format) {
+    case "image":
+    case "video":
+      return m.vertical ?? m.main;
+    case "carousel":
+      return m.cards[0]!;
+    case "collection":
+      return m.cover;
+  }
+}
+
+const PLACE: Record<AdPreview["placements"][number], string> = { feed: "Feed", stories: "Stories", reels: "Reels" };
+
+export function AdPreviewView({ block }: { block: AdPreview }) {
+  const vertical = block.placements.filter((p) => p !== "feed");
+  return (
+    <div className={s.adPreview}>
+      <figure className={s.adFrames}>
+        <div className={s.frameRow}>
+          <div className={s.feed}>
+            <PageHead block={block} />
+            <p className={s.feedText}>{block.primary_text}</p>
+            <FeedBody block={block} />
+          </div>
+          {vertical.length > 0 && (
+            <div className={s.story}>
+              <Media m={verticalMedia(block.media)} ratio="9 / 16" label={`The ad in ${vertical.map((p) => PLACE[p]).join(" and ")}`} />
+              <PageHead block={block} small />
+              <div className={s.storyFoot}>
+                <span className={s.storyText}>{block.primary_text}</span>
+                <span className={s.storyCta}>{block.cta_label}</span>
+              </div>
+            </div>
+          )}
+        </div>
+        <figcaption className={s.caption}>
+          How it looks in {block.placements.map((p) => PLACE[p]).join(", ").replace(/, ([^,]*)$/, " and $1")} on Instagram and Facebook
+        </figcaption>
+      </figure>
+      <dl className={s.adDetails}>
+        {block.details.map((d) => (
+          <div key={d.label} className={s.adDetail}>
+            <dt className={s.label}>{d.label}</dt>
+            <dd>{d.value}</dd>
+            {d.note && <dd className={s.adDetailNote}>{d.note}</dd>}
+          </div>
+        ))}
+        {block.why.length > 0 && (
+          <div className={s.adDetail}>
+            <dt className={s.label}>Why this ad</dt>
+            <dd>
+              <ul className={s.ul}>
+                {block.why.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
+      </dl>
+      {block.note && <p className={s.adNote}>{block.note}</p>}
+    </div>
   );
 }

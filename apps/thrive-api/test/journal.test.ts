@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sampleDaily, sampleWeekly } from "../src/journal/sample.js";
+import { sampleDaily, sampleFirstPlan, sampleWeekly } from "../src/journal/sample.js";
 import { cookieFrom, TEAM_EMAIL, testApp, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
@@ -59,6 +59,21 @@ describe("the journal", () => {
     expect(res.json().next_before).toBe("2026-12-14");
     res = await t.app.inject({ method: "GET", url: "/v1/journal?limit=1&before=2026-12-14", headers: { cookie: o.cookie } });
     expect(res.json().entries.map((e: { date: string }) => e.date)).toEqual(["2026-12-13"]);
+  });
+
+  it("shows the owner a new ad's preview, and keeps the proposal for the team", async () => {
+    const o = await owner();
+    const team = await teamCookie();
+    const add = await t.app.inject({ method: "POST", url: `/v1/team/companies/${o.user.id}/journal`, headers: { cookie: team }, payload: sampleFirstPlan("2026-12-19", "carousel") });
+    expect(add.statusCode).toBe(201);
+    const draft = add.json().entry;
+    expect(draft.for_you[0].change.proposal).toMatchObject({ type: "ad", media: { format: "carousel" } });
+    await t.app.inject({ method: "POST", url: `/v1/team/journal/${draft.id}/publish`, headers: { cookie: team } });
+
+    const res = await t.app.inject({ method: "GET", url: "/v1/journal", headers: { cookie: o.cookie } });
+    const action = res.json().entries[0].for_you[0];
+    expect(action).toMatchObject({ kind: "new_ad", preview: { type: "ad_preview", cta_label: "Order now", media: { format: "carousel" } } });
+    expect(action).not.toHaveProperty("change");
   });
 
   it("lets the team hold an entry, and replace a draft but not a published one", async () => {
