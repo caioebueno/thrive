@@ -108,6 +108,20 @@ describe("setting up", () => {
     expect(t.readyEmails).toHaveLength(1);
   });
 
+  it("keeps an owner already marked ready on Setting up until their first plan is published", async () => {
+    await onBudget();
+    t.mem.setStep(userId, "ready"); // finished setup before owners waited for a first plan
+    expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("setting_up");
+    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "running" });
+
+    await publish("daily", "2026-12-13");
+    expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("setting_up");
+
+    await publish("first_plan");
+    expect((await req("GET", "/v1/me")).json().onboarding.step).toBe("ready");
+    expect((await req("GET", "/v1/setup")).json()).toMatchObject({ status: "ready" });
+  });
+
   it("only reads from Meta while the paused-campaign flag is off", async () => {
     await startSettingUp();
     await t.idle();
