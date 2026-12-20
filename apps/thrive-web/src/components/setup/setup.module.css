@@ -1104,14 +1104,14 @@ button.outline {
 
 /* Where you sell, many places: grouped by how people buy */
 .placeGroup + .placeGroup {
-  margin-top: var(--space-3);
+  margin-top: var(--space-1);
 }
 
 .placeGroupHead {
   display: flex;
   justify-content: space-between;
+  margin: 0;
   padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--hairline);
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
@@ -1150,4 +1150,13 @@ p.or {
   flex: none;
   margin-top: 2px;
   color: var(--ink-muted);
+}
+
+summary.placeGroupHead {
+  cursor: pointer;
+  list-style: none;
+}
+
+summary.placeGroupHead::-webkit-details-marker {
+  display: none;
 }
