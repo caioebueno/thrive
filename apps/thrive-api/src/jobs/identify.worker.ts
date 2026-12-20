@@ -1,12 +1,13 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { BusinessStore, IdentifyCandidate } from "../lib/businessStore.js";
 import { mentionsBusiness } from "../lib/channels.js";
-import { logoFromPage, scoreCandidate, type BusinessIdentifier, type ReportedBusiness } from "../lib/identify.js";
+import { logoFromPage, scoreCandidate, type BusinessIdentifier, type FacebookPictureFinder, type ReportedBusiness } from "../lib/identify.js";
 import { costMicros } from "../lib/placeSearch.js";
 import type { PageFetcher } from "../lib/safeFetch.js";
 
 // Runs one "Find your business" search: Claude finds the matches, then code checks each website,
-// takes the logo from it, and decides how sure we are. Low matches are dropped.
+// takes the logo from it (or from the Facebook Page when the site has none), and decides how sure we are.
+// Low matches are dropped.
 
 export const IDENTIFY_QUEUE = "identify";
 
@@ -23,6 +24,8 @@ export interface IdentifyDeps {
   fetchPage: PageFetcher;
   /** null when ANTHROPIC_API_KEY isn't set: every search ends as failed. */
   identifier: BusinessIdentifier | null;
+  /** The Facebook profile picture, used as the logo when the website shows none. */
+  facebookPicture?: FacebookPictureFinder;
   log?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
 }
 
@@ -42,7 +45,13 @@ export async function runIdentify(deps: IdentifyDeps, identifyId: string): Promi
 
     const result = await deps.identifier.identify({ name: row.name, description: row.description, city: row.city, exclude });
     usage = result.usage;
-    const checked = await Promise.all(result.businesses.map((b) => checkWebsite(deps.fetchPage, b)));
+    const checked = await Promise.all(
+      result.businesses.map(async (b) => {
+        const c = await checkWebsite(deps.fetchPage, b);
+        if (!c.logoUrl && c.facebook && deps.facebookPicture) c.logoUrl = await deps.facebookPicture(c.facebook).catch(() => null);
+        return c;
+      }),
+    );
     const candidates: IdentifyCandidate[] = [];
     for (const b of checked) {
       const confidence = scoreCandidate({ name: row.name, city: row.city }, b);

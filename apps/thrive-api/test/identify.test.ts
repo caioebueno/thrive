@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDENTIFIES_PER_DAY } from "../src/routes/business.js";
-import { logoFromPage, sameName, scoreCandidate, toReported } from "../src/lib/identify.js";
+import { facebookPageId, graphFacebookPicture, logoFromPage, sameName, scoreCandidate, toReported } from "../src/lib/identify.js";
 import { cookieFrom, reported, testApp, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
@@ -70,6 +70,34 @@ describe("POST /v1/business/identify", () => {
       "Rosa’s Kitchen · Newark, NJ · high",
       "Rosa’s Kitchen & Bar · Newark, NJ · medium",
     ]);
+  });
+
+  it("keeps a match in a nearby town of the typed city, and drops one farther away", async () => {
+    t.identify.results = [
+      [
+        reported({ website: null, city: "Winter Park, FL", in_area: true }),
+        reported({ website: null, city: "Tampa, FL", in_area: false }),
+        reported({ website: null, city: "Ocoee, FL", in_area: null }),
+      ],
+    ];
+    const { body } = await find({ name: "Rosas Kitchen", description: "Mexican restaurant", city: "Orlando, FL" });
+    expect(body.candidates.map((c: { city: string }) => c.city)).toEqual(["Winter Park, FL"]);
+  });
+
+  it("takes the logo from the Facebook Page when the website has none", async () => {
+    t.web.pages["https://rosaskitchen.com/"] = { html: "<html><body><h1>Rosa’s Kitchen</h1></body></html>" };
+    t.fbPictures["https://www.facebook.com/rosaskitchen"] = "https://graph.facebook.com/rosaskitchen/picture?type=large";
+    t.identify.results = [[reported({ facebook: "https://www.facebook.com/rosaskitchen" })]];
+    const { body } = await find();
+    expect(body.candidates[0]).toMatchObject({ website: "https://rosaskitchen.com/", logo_url: "https://graph.facebook.com/rosaskitchen/picture?type=large" });
+  });
+
+  it("prefers the website's logo over the Facebook picture", async () => {
+    t.web.pages["https://rosaskitchen.com/"] = { html: SITE };
+    t.fbPictures["https://www.facebook.com/rosaskitchen"] = "https://graph.facebook.com/rosaskitchen/picture?type=large";
+    t.identify.results = [[reported({ facebook: "https://www.facebook.com/rosaskitchen" })]];
+    const { body } = await find();
+    expect(body.candidates[0].logo_url).toBe("https://rosaskitchen.com/img/rosa-logo.png");
   });
 
   it("drops a website that doesn't load and keeps the match on its other sources", async () => {
@@ -227,6 +255,30 @@ describe("identify helpers", () => {
     expect(scoreCandidate(typed, reported({ evidence: [{ source: "google", url: null, matched: ["name", "city"] }] }))).toBe("medium");
     expect(scoreCandidate(typed, reported({ evidence: [{ source: "google", url: null, matched: ["name"] }] }))).toBe("low");
     expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Austin, TX" }))).toBe("low");
+    expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Harrison, NJ", in_area: true }))).toBe("high");
+    expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Austin, TX", in_area: false }))).toBe("low");
+  });
+
+  it("reads the Page from a Facebook link", () => {
+    expect(facebookPageId("https://www.facebook.com/TaKoCheena407/")).toBe("TaKoCheena407");
+    expect(facebookPageId("https://m.facebook.com/rosas.kitchen?ref=page")).toBe("rosas.kitchen");
+    expect(facebookPageId("https://www.facebook.com/profile.php?id=100063512345678")).toBe("100063512345678");
+    expect(facebookPageId("https://www.facebook.com/p/Rosas-Kitchen-100063512345678/")).toBe("100063512345678");
+    expect(facebookPageId("https://www.facebook.com/people/Rosas-Kitchen/100063512345678/")).toBe("100063512345678");
+    expect(facebookPageId("https://www.facebook.com/groups/newarkfood")).toBeNull();
+    expect(facebookPageId("https://www.facebook.com/sharer.php?u=x")).toBeNull();
+    expect(facebookPageId("https://evil.com/rosaskitchen")).toBeNull();
+  });
+
+  it("uses a Facebook picture only when the Page has a real one", async () => {
+    const answer = (status: number, body: object) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+    const real = graphFacebookPicture({ fetch: answer(200, { data: { url: "https://cdn/x.jpg", is_silhouette: false } }) });
+    expect(await real("https://www.facebook.com/rosaskitchen")).toBe("https://graph.facebook.com/rosaskitchen/picture?type=large");
+    const blank = graphFacebookPicture({ fetch: answer(200, { data: { url: "https://cdn/x.jpg", is_silhouette: true } }) });
+    expect(await blank("https://www.facebook.com/rosaskitchen")).toBeNull();
+    const missing = graphFacebookPicture({ fetch: answer(400, { error: {} }) });
+    expect(await missing("https://www.facebook.com/rosaskitchen")).toBeNull();
+    expect(await real("https://www.facebook.com/groups/x")).toBeNull();
   });
 
   it("picks the logo, never a photo", () => {

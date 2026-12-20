@@ -474,6 +474,7 @@ export const reported = (over: Partial<ReportedBusiness> = {}): ReportedBusiness
   facebook: null,
   phone: "+19735550142",
   maps_url: null,
+  in_area: null,
   evidence: [
     { source: "website", url: "https://rosaskitchen.com/", matched: ["name", "city"] },
     { source: "google", url: null, matched: ["name", "city", "website"] },
@@ -1020,10 +1021,13 @@ export async function testApp(
     reader: facts.reader,
     afterLookup: async (businessId) => void (await startSocialRead(gather.store, socialReads, businessId, "lookup")),
   });
+  /** Facebook profile link → its picture, for the logo fallback. */
+  const fbPictures: Record<string, string> = {};
   const identifyQueue = inlineIdentifyQueue({
     store: overrides.business ?? biz.store,
     fetchPage: overrides.fetchPage ?? web.fetchPage,
     identifier: ident.identifier,
+    facebookPicture: async (link) => fbPictures[link] ?? null,
   });
   const app = await buildServer({
     sessionSecret: SECRET,
@@ -1060,6 +1064,7 @@ export async function testApp(
     web,
     search: search.state,
     identify: ident.state,
+    fbPictures,
     /** Waits for lookups and setups started so far to finish. */
     idle: async () => {
       await identifyQueue.idle();

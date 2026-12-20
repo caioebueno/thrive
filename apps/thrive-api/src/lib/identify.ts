@@ -35,6 +35,8 @@ export interface ReportedBusiness {
   facebook: string | null;
   phone: string | null;
   maps_url: string | null;
+  /** When the owner gave a city: true when the business is in it or a nearby town of the same metro area. */
+  in_area: boolean | null;
   evidence: { source: string; url: string | null; matched: string[] }[];
 }
 
@@ -52,10 +54,12 @@ const SYSTEM = `You find which real business a small-business owner is, from its
 How to search:
 1. Search for the business name together with what it does, and the city when given.
 2. Look for its website, Google Business Profile or Maps listing, Instagram, Facebook and Yelp.
+   Its Facebook Page matters: we show its profile picture as the logo when the website has none. If you haven't seen it yet, search for "<name> <city> facebook".
 3. Stop after at most ${IDENTIFY_MAX_SEARCHES} searches.
 
 Rules:
-- A business with the same name in another city, or doing something else, is a different business. When the city is given, prefer matches in that city.
+- A business with the same name in another city, or doing something else, is a different business. When the city is given, prefer matches in that city or its metro area: a nearby town within about 25 miles counts (Winter Park or Kissimmee for Orlando).
+- in_area: when the owner gave a city, true if the business is in that city or a nearby town of the same metro area (within about 25 miles), false if it is farther away. Null when no city was given.
 - Report at most ${MAX_CANDIDATES} businesses, best match first. When one clearly fits, report only that one.
 - Use only what you saw in search results. Never invent or guess a URL, handle, phone number or city.
 - name is the business's own name as it writes it. category is 1 to 3 words for what it does, e.g. "Mexican restaurant", "Nail salon". city is "City, ST" for the US or "City, Country" elsewhere.
@@ -78,7 +82,7 @@ const REPORT_TOOL: Anthropic.Beta.BetaTool = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["name", "category", "city", "address", "website", "instagram", "facebook", "phone", "maps_url", "evidence"],
+          required: ["name", "category", "city", "address", "website", "instagram", "facebook", "phone", "maps_url", "in_area", "evidence"],
           properties: {
             name: { type: "string" },
             category: { type: ["string", "null"] },
@@ -89,6 +93,7 @@ const REPORT_TOOL: Anthropic.Beta.BetaTool = {
             facebook: { type: ["string", "null"] },
             phone: { type: ["string", "null"], description: "With country code." },
             maps_url: { type: ["string", "null"] },
+            in_area: { type: ["boolean", "null"], description: "In or near the owner's city (same metro area, within about 25 miles). Null when no city was given." },
             evidence: {
               type: "array",
               items: {
@@ -223,6 +228,7 @@ export function toReported(input: unknown): ReportedBusiness[] {
       facebook: socialUrl(raw.facebook, "facebook.com"),
       phone: phone ? (parsePhone(phone)?.e164 ?? null) : null,
       maps_url: cleanUrl(raw.maps_url),
+      in_area: typeof raw.in_area === "boolean" ? raw.in_area : null,
       evidence,
     });
   }
@@ -276,11 +282,12 @@ export function sameCity(a: string | null, b: string | null): boolean {
  * How sure we are, from the evidence:
  * high: the name matches and 2 or more sources back it up (city, category, website or phone);
  * medium: the name matches and 1 source backs it up; low: anything else, which is never shown.
- * A city the owner typed that the match contradicts makes it low.
+ * A city the owner typed that the match contradicts makes it low, unless the match is a nearby town
+ * of the same metro area (Winter Park for Orlando).
  */
 export function scoreCandidate(typed: { name: string; city: string | null }, b: ReportedBusiness & { websiteChecked?: boolean }): Confidence {
   if (!sameName(typed.name, b.name)) return "low";
-  if (typed.city && b.city && !sameCity(typed.city, b.city)) return "low";
+  if (typed.city && b.city && !sameCity(typed.city, b.city) && b.in_area !== true) return "low";
   const sources = new Set<string>();
   for (const e of b.evidence) {
     if (e.matched.some((m) => m !== "name")) sources.add(e.source);
@@ -390,4 +397,59 @@ export function shortLink(url: string | null): string | null {
   } catch {
     return url;
   }
+}
+
+// Paths on facebook.com that are never a Page's own name.
+const FB_RESERVED = new Set(["pages", "pg", "people", "p", "groups", "events", "watch", "share", "sharer", "sharer.php", "profile.php", "marketplace", "login", "home.php", "permalink.php", "story.php", "photo", "photos", "reel", "hashtag"]);
+
+/**
+ * The Page id or username in a Facebook profile link, or null when the link doesn't name one:
+ * facebook.com/TacoShop, /profile.php?id=123, /p/Taco-Shop-123, /people/Taco-Shop/123, /pages/Taco-Shop/123.
+ */
+export function facebookPageId(link: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(link);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^(www|m|web|business)\./, "");
+  if (host !== "facebook.com" && host !== "fb.com") return null;
+  const parts = u.pathname.split("/").filter(Boolean);
+  const first = parts[0]?.toLowerCase();
+  if (!first) return null;
+  if (first === "profile.php") return /^\d{5,25}$/.test(u.searchParams.get("id") ?? "") ? u.searchParams.get("id") : null;
+  if (first === "p") return /-(\d{5,25})$/.exec(parts[1] ?? "")?.[1] ?? null;
+  if (first === "people" || first === "pages" || first === "pg") {
+    const last = parts.at(-1) ?? "";
+    if (/^\d{5,25}$/.test(last)) return last;
+    return first === "pg" && parts[1] && /^[\w.-]{2,80}$/.test(parts[1]) ? parts[1] : null;
+  }
+  if (FB_RESERVED.has(first)) return null;
+  return /^[\w.-]{2,80}$/.test(parts[0]!) ? parts[0]! : null;
+}
+
+/** Finds a business's Facebook profile picture, for when its website shows no logo. */
+export type FacebookPictureFinder = (facebookLink: string) => Promise<string | null>;
+
+/**
+ * Asks Facebook's public picture endpoint (no token needed for Pages) whether the Page has a real
+ * picture. Returns the stable picture link, which keeps working after Facebook's CDN links expire.
+ */
+export function graphFacebookPicture(opts: { fetch?: typeof fetch; timeoutMs?: number } = {}): FacebookPictureFinder {
+  const doFetch = opts.fetch ?? fetch;
+  return async (link) => {
+    const id = facebookPageId(link);
+    if (!id) return null;
+    const base = `https://graph.facebook.com/${encodeURIComponent(id)}/picture?type=large`;
+    try {
+      const res = await doFetch(`${base}&redirect=false`, { signal: AbortSignal.timeout(opts.timeoutMs ?? 5000) });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { data?: { url?: unknown; is_silhouette?: unknown } };
+      if (typeof body.data?.url !== "string" || body.data.is_silhouette !== false) return null;
+      return base;
+    } catch {
+      return null;
+    }
+  };
 }

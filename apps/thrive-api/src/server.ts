@@ -108,7 +108,8 @@ async function main(): Promise<void> {
     // Social accounts it found are read in depth next, when the scraper is set up.
     afterLookup: e.SCRAPECREATORS_API_KEY ? async (businessId) => void (await startSocialRead(gather, socialReads, businessId, "lookup")) : undefined,
   });
-  const identifies = startIdentifyWorker(e.REDIS_URL, { store: business, fetchPage, identifier });
+  const { graphFacebookPicture } = await import("./lib/identify.js");
+  const identifies = startIdentifyWorker(e.REDIS_URL, { store: business, fetchPage, identifier, facebookPicture: graphFacebookPicture() });
   const store = prismaStore(db);
   const mailer = e.RESEND_API_KEY ? resendMailer(e.RESEND_API_KEY, e.EMAIL_FROM) : null;
   const metaClient =
