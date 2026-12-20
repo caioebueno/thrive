@@ -72,7 +72,7 @@ export default function Pricing() {
           <p>Set your weekly budget. Thrive does the rest.</p>
           <a className="btn big" href={`${APP_URL}/signup`}>Start free trial</a>
         </div>
-        <footer><div className="fcol"><span className="logo">Thr<i>ı</i>ve</span><span>AI ad agency for local businesses</span></div><nav aria-label="Company"><a href="/#how">How it works</a><a href="/pricing">Pricing</a><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Data deletion</a><a href="#">Contact</a></nav><span className="fnote">Example numbers, for illustration.</span></footer>
+        <footer><div className="fcol"><span className="logo">Thr<i>ı</i>ve</span><span>AI ad agency for local businesses</span></div><nav aria-label="Company"><a href="/#how">How it works</a><a href="/pricing">Pricing</a><a href="/privacy">Privacy</a><a href="#">Terms</a><a href="/privacy#delete">Data deletion</a><a href="#">Contact</a></nav><span className="fnote">Example numbers, for illustration.</span></footer>
       </main>
     </>
   );
