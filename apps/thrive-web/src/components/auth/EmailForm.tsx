@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, emailProblem, recallEmail, rememberEmail } from "@/lib/api";
+import { trackMeta } from "@/lib/metaPixel";
 import { AlertCircle, Spinner } from "../icons";
 import s from "./auth.module.css";
 
@@ -62,6 +63,8 @@ export function EmailForm({ mode, notice }: { mode: Mode; notice?: string }) {
     const res = await api(c.endpoint, { method: "POST", body: { email: value } });
     if (res.ok) {
       rememberEmail(value);
+      // The event Meta ads optimize for: someone started signing up.
+      if (mode === "signup") trackMeta("Lead");
       router.push(`/check-email?from=${mode}`);
       return; // keep the loading state until the next screen opens
     }
