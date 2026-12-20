@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { PRIVACY_URL, TERMS_URL } from "@/lib/site";
 import type { ReactNode } from "react";
 import { Logo } from "../Logo";
 import { pickArt } from "./Arts";
@@ -32,11 +32,9 @@ export function AuthShell({
         </div>
       </main>
       <footer className={s.footer}>
-        <Link href="/privacy">Privacy</Link>
+        <a href={PRIVACY_URL}>Privacy</a>
         <span aria-hidden="true">·</span>
-        <Link href="/terms">Terms</Link>
-        <span aria-hidden="true">·</span>
-        <Link href="/help">Help</Link>
+        <a href={TERMS_URL}>Terms</a>
       </footer>
       <aside className={s.side} aria-label={asideLabel ?? "What Thrive does"}>
         {aside ?? <Art />}

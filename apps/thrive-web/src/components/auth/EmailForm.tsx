@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { PRIVACY_URL, TERMS_URL } from "@/lib/site";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, emailProblem, recallEmail, rememberEmail } from "@/lib/api";
@@ -132,13 +133,13 @@ export function EmailForm({ mode, notice }: { mode: Mode; notice?: string }) {
         {mode === "signup" ? (
           <p className={s.fine}>
             By continuing you agree to the{" "}
-            <Link className={s.link} href="/terms">
+            <a className={s.link} href={TERMS_URL}>
               Terms
-            </Link>{" "}
+            </a>{" "}
             and{" "}
-            <Link className={s.link} href="/privacy">
+            <a className={s.link} href={PRIVACY_URL}>
               Privacy policy
-            </Link>
+            </a>
             .
           </p>
         ) : (
