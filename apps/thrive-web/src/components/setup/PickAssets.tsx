@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, preload, type ApiErrorBody } from "@/lib/api";
@@ -360,12 +359,6 @@ function MissingView({
           <p className={a.fine}>{copy.fine}</p>
         )}
       </div>
-      <p className={a.alt}>
-        Stuck?{" "}
-        <Link className={a.link} href="/help">
-          Get help
-        </Link>
-      </p>
     </>
   );
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { startFacebookConnect, useMe } from "@/lib/session";
 import { AlertCircle, Spinner } from "../icons";
@@ -89,12 +88,6 @@ export function ConnectFacebook({ reason }: { reason?: ConnectReason }) {
           {button}
           <p className={a.fine}>{failed.hint}</p>
         </div>
-        <p className={a.alt}>
-          Still stuck?{" "}
-          <Link className={a.link} href="/help">
-            Get help
-          </Link>
-        </p>
       </>
     );
   }
