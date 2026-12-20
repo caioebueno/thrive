@@ -104,7 +104,7 @@ describe("GET /v1/team/companies", () => {
       ["b@new.com", null],
       ["a@kitchen.com", "Thrive Kitchen"],
     ]);
-    expect(body.companies[1]).toMatchObject({ step: "connect_facebook", places_kept: 0, budget: null, facebook: null, last_lookup: null });
+    expect(body.companies[1]).toMatchObject({ step: "business", places_kept: 0, budget: null, facebook: null, last_lookup: null });
   });
 
   it("searches by business name or email", async () => {

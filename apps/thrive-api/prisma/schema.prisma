@@ -7,7 +7,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Onboarding steps, in order. See src/lib/onboarding.ts.
+/// Onboarding steps. The order owners go through is STEPS in src/lib/onboarding.ts (business comes first).
 enum Step {
   connect_facebook
   pick_assets
@@ -50,7 +50,7 @@ model User {
   id          String    @id @default(cuid())
   email       String    @unique
   name        String?
-  step        Step      @default(connect_facebook)
+  step        Step      @default(business)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   lastLoginAt DateTime?

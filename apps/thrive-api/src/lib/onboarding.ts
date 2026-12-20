@@ -1,9 +1,9 @@
 import { ApiError } from "./errors.js";
 
 export const STEPS = [
+  "business",
   "connect_facebook",
   "pick_assets",
-  "business",
   "budget",
   "setting_up",
   "ready",
@@ -30,15 +30,15 @@ export function advance(current: Step): Step {
   return next ?? current;
 }
 
-/** Previous step for Back on steps 2 and 3; never goes before connect_facebook or out of setting_up/ready. */
+/** Previous screen for Back: Connect goes back to Your business, Budget to Pick. Never out of setting_up/ready. */
 export function back(current: Step): Step {
   if (current === "setting_up" || current === "ready") return current;
   return STEPS[Math.max(0, stepIndex(current) - 1)] ?? current;
 }
 
-/** Back is offered on steps 2 and 3 (Your business, Budget). */
+/** Back is offered on Connect Facebook (to Your business) and on Budget (to Pick). */
 export function canGoBack(step: Step): boolean {
-  return step === "business" || step === "budget";
+  return step === "connect_facebook" || step === "budget";
 }
 
 /** thrive-web route that each onboarding step opens. */

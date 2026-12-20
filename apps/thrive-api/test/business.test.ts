@@ -370,7 +370,7 @@ describe("POST /v1/business/places", () => {
 });
 
 describe("PUT /v1/business/places", () => {
-  it("saves the ticks and moves on to the budget step", async () => {
+  it("saves the ticks and moves on to Connect Facebook", async () => {
     t.web.pages["https://thrivekitchen.com/"] = { html: SITE };
     const { poll } = await lookUp();
     const places = (await poll()).places as { id: string }[];
@@ -378,8 +378,8 @@ describe("PUT /v1/business/places", () => {
       places: places.map((p, i) => ({ id: p.id, checked: i === 0 })),
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ step: "budget" });
-    expect(await t.mem.store.getStep(userId)).toBe("budget");
+    expect(res.json()).toEqual({ step: "connect_facebook" });
+    expect(await t.mem.store.getStep(userId)).toBe("connect_facebook");
     const saved = t.biz.places.get(t.biz.businesses.get(userId)!.id)!;
     expect(saved.filter((p) => p.confirmed).map((p) => p.name)).toEqual(["Your website"]);
   });
@@ -411,8 +411,9 @@ describe("POST /v1/support/requests", () => {
 });
 
 describe("POST /v1/setup/back", () => {
-  it("goes from Your business back to picking the ad account, and not further", async () => {
-    expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "pick_assets" });
+  it("goes from Connect Facebook back to Your business, and not further", async () => {
+    t.mem.setStep(userId, "connect_facebook");
+    expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "business" });
     const res = await req("POST", "/v1/setup/back");
     expect(res.statusCode).toBe(409);
     expect(res.json().error.code).toBe("wrong_step");

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { decrypt } from "../src/lib/crypto.js";
 import { MetaError } from "../src/lib/meta.js";
-import { account, cookieFrom, testApp, TOKEN_KEY, tokenFrom, WEB } from "./helpers.js";
+import { account, cookieFrom, page, testApp, TOKEN_KEY, tokenFrom, WEB } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
 let cookie: string;
@@ -13,6 +13,8 @@ beforeEach(async () => {
   const res = await t.app.inject({ method: "GET", url: `/v1/auth/verify?token=${tokenFrom(t.sent[0]!.link)}` });
   cookie = cookieFrom(res.headers["set-cookie"]);
   userId = [...t.mem.users.keys()][0]!;
+  // "Your business" comes first; these tests start on Connect Facebook.
+  t.mem.setStep(userId, "connect_facebook");
 });
 afterEach(async () => {
   await t.app.close();
@@ -140,7 +142,7 @@ describe("GET /v1/facebook/assets", () => {
       payment_label: "Visa ending 4242",
       can_advertise: true,
     });
-    expect(body.pages).toEqual([{ id: "p1", name: "Thrive", followers: 2140 }]);
+    expect(body.pages).toEqual([{ id: "p1", name: "Thrive", followers: 2140, can_advertise: true }]);
     expect(body.missing).toEqual([]);
     expect(body.create_links.payment_method).toContain("asset_id=1");
   });
@@ -156,6 +158,16 @@ describe("GET /v1/facebook/assets", () => {
     t.meta.adAccounts = [account({ hasPaymentMethod: false, paymentLabel: null })];
     await connect();
     expect((await req("GET", "/v1/facebook/assets")).json().missing).toEqual(["payment_method"]);
+  });
+
+  it("marks read-only ad accounts and Pages, and treats them as missing when nothing else is there", async () => {
+    t.meta.adAccounts = [account({ canAdvertise: false })];
+    t.meta.pages = [page({ canAdvertise: false })];
+    await connect();
+    const body = (await req("GET", "/v1/facebook/assets")).json();
+    expect(body.ad_accounts[0]).toMatchObject({ can_advertise: false, read_only: true });
+    expect(body.pages[0]).toMatchObject({ can_advertise: false });
+    expect(body.missing).toEqual(["page", "ad_account"]);
   });
 
   it("treats a disabled ad account as missing", async () => {
@@ -184,18 +196,30 @@ describe("GET /v1/facebook/assets", () => {
 });
 
 describe("PUT /v1/facebook/selection", () => {
-  it("saves the account and page and moves to business", async () => {
+  it("saves the account and page and moves to the budget", async () => {
     await connect();
     const res = await req("PUT", "/v1/facebook/selection", { ad_account_id: "act_1", page_id: "p1" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ step: "business" });
+    expect(res.json()).toEqual({ step: "budget" });
     expect(t.mem.connections.get(userId)).toMatchObject({
       adAccountId: "act_1",
       adAccountCurrency: "USD",
       pageId: "p1",
       pageName: "Thrive",
     });
-    expect(t.mem.users.get(userId)!.step).toBe("business");
+    expect(t.mem.users.get(userId)!.step).toBe("budget");
+  });
+
+  it("refuses a read-only ad account or Page", async () => {
+    t.meta.adAccounts = [account(), account({ id: "act_2", canAdvertise: false })];
+    t.meta.pages = [page(), page({ id: "p2", canAdvertise: false })];
+    await connect();
+    for (const sel of [{ ad_account_id: "act_2", page_id: "p1" }, { ad_account_id: "act_1", page_id: "p2" }]) {
+      const res = await req("PUT", "/v1/facebook/selection", sel);
+      expect(res.statusCode).toBe(422);
+      expect(res.json().error.code).toBe("read_only");
+    }
+    expect(t.mem.users.get(userId)!.step).toBe("pick_assets");
   });
 
   it("returns 422 missing for an account without a card", async () => {
@@ -244,7 +268,7 @@ describe("reconnecting", () => {
     await connect();
     await req("PUT", "/v1/facebook/selection", { ad_account_id: "act_1", page_id: "p1" });
     await connect("again");
-    expect(t.mem.users.get(userId)!.step).toBe("business");
+    expect(t.mem.users.get(userId)!.step).toBe("budget");
   });
 });
 

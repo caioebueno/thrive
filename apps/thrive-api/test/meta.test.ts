@@ -70,6 +70,7 @@ describe("graphClient", () => {
       hasPaymentMethod: true,
       paymentLabel: "Visa ending 4242",
       amountSpentCents: 12345,
+      canAdvertise: true,
     });
     expect(accounts[1]).toMatchObject({ name: "Ad account 2", hasPaymentMethod: false, accountStatus: 2 });
   });

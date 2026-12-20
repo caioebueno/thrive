@@ -105,7 +105,7 @@ export const settingsRoutes: FastifyPluginAsync = async (app) => {
     if (!page || !account) {
       throw new ApiError(422, "invalid_selection", "We couldn’t find that on Facebook any more. Pick another.");
     }
-    if (account.accountStatus !== 1 || !account.hasPaymentMethod) {
+    if (account.accountStatus !== 1 || !account.canAdvertise || !account.hasPaymentMethod) {
       throw new ApiError(422, "missing", `${account.name} can’t pay for ads yet. Add a payment method to it on Facebook first.`);
     }
     const budget = await biz.getBudget(userId);
