@@ -2,12 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, load, preload } from "@/lib/api";
+import { api, load } from "@/lib/api";
 import { rememberStep, STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
-import { AlertCircle, ArrowLeft, Check, Spinner } from "../icons";
+import { Check } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
 import { StepLoading } from "./StepLoading";
+import { HelpSentView, HelpView, helpAsked, type HelpReason } from "./HelpRequest";
+import { BackButton, BusyLabel, ErrorLine, TextField, useStepBack } from "./parts";
 
 interface CheckLine {
   key: string;
@@ -78,8 +80,6 @@ interface FindFields {
   city: string;
 }
 
-type HelpReason = "business_not_found" | "no_sales_channel";
-
 const POLL_MS = 2000;
 /** "Where you sell" searches before only "Get help from Thrive" is left. */
 const SELL_TRIES = 2;
@@ -89,16 +89,6 @@ function looksLikePlace(text: string): boolean {
   const v = text.trim();
   if (/\s/.test(v.replace(/[\s()-]/g, "")) || v.split(/\s+/).length > 4) return false;
   return /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(v) || /^\+?[\d\s().-]{7,20}$/.test(v);
-}
-
-/** Help asked for on this device, so a reload shows "We'll be in touch" again. */
-const helpKey = (userId: string, reason: HelpReason) => `thrive.help.${userId}.${reason}`;
-function helpAsked(userId: string, reason: HelpReason): boolean {
-  try {
-    return localStorage.getItem(helpKey(userId, reason)) === "1";
-  } catch {
-    return false;
-  }
 }
 
 /** Polls a running search every 2 seconds until it ends. */
@@ -132,13 +122,12 @@ function usePoll<T extends { status: string }>(path: string | null, onData: (d: 
 }
 
 /**
- * Step 2, in two parts. A: find the business online (name, what they do, city) and confirm it.
+ * Step 1, in two parts. A: find the business online (name, what they do, city) and confirm it.
  * B: how people buy from them, in their own words, then confirm where they sell. When either can't be
  * found, the owner leaves a name and phone and someone from Thrive contacts them.
  */
 export function BusinessStep() {
   const me = useMe((step) => step === "business");
-  const router = useRouter();
   const [ready, setReady] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const [fields, setFields] = useState<FindFields>({ name: "", description: "", city: "" });
@@ -189,7 +178,6 @@ export function BusinessStep() {
   );
 
   // Fetch the next screen's code now, so Looks right opens it straight away.
-  useEffect(() => router.prefetch(STEP_PATH.budget), [router]);
 
   if (!me || !ready) return <StepLoading />;
 
@@ -321,106 +309,6 @@ async function startIdentify(f: FindFields): Promise<{ id: string | null; error:
   if (res.ok) return { id: res.data.identify_id, error: null };
   if (res.error.code === "identify_running" && "identify_id" in res.error) return { id: String(res.error.identify_id), error: null };
   return { id: null, error: res.error.message, field: res.error.field, code: res.error.code };
-}
-
-function ErrorLine({ message }: { message: string }) {
-  return (
-    <div className={a.pageError} role="alert">
-      <span className={a.icon}>
-        <AlertCircle />
-      </span>
-      <span>{message}</span>
-    </div>
-  );
-}
-
-function BusyLabel({ busy, idle, working }: { busy: boolean; idle: string; working: string }) {
-  return busy ? (
-    <>
-      <Spinner />
-      {working}
-    </>
-  ) : (
-    <>{idle}</>
-  );
-}
-
-function BackButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
-  return (
-    <button type="button" className={s.back} onClick={onClick} disabled={disabled}>
-      <ArrowLeft />
-      Back
-    </button>
-  );
-}
-
-/** Back to the step before (Facebook), from the first screen of step 2. */
-function useStepBack(me: Me, onError: (m: string) => void) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const goBack = async () => {
-    if (busy) return;
-    setBusy(true);
-    const res = await api<{ step: Step }>("/v1/setup/back", { method: "POST" });
-    if (res.ok) {
-      rememberStep(res.data.step);
-      return router.push(STEP_PATH[res.data.step]);
-    }
-    setBusy(false);
-    onError(res.error.message);
-  };
-  return { goBack: me.onboarding.can_go_back ? goBack : null, busy };
-}
-
-function TextField({
-  id,
-  label,
-  optional,
-  value,
-  onChange,
-  error,
-  hint,
-  inputRef,
-  ...rest
-}: {
-  id: string;
-  label: string;
-  optional?: boolean;
-  value: string;
-  onChange: (v: string) => void;
-  error?: string;
-  hint?: string;
-  inputRef?: React.Ref<HTMLInputElement>;
-} & Omit<React.InputHTMLAttributes<HTMLInputElement>, "id" | "value" | "onChange">) {
-  const described = [error ? `${id}-error` : null, hint ? `${id}-hint` : null].filter(Boolean).join(" ") || undefined;
-  return (
-    <div className={a.field}>
-      <label className={a.label} htmlFor={id}>
-        {label}
-        {optional && <span className={s.optional}> (optional)</span>}
-      </label>
-      <input
-        ref={inputRef}
-        id={id}
-        className={a.input}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={described}
-        {...rest}
-      />
-      {error && (
-        <p id={`${id}-error`} className={a.fieldError}>
-          {error}
-        </p>
-      )}
-      {hint && (
-        <span id={`${id}-hint`} className={s.hint}>
-          {hint}
-        </span>
-      )}
-    </div>
-  );
 }
 
 const FIND_COPY = {
@@ -658,115 +546,6 @@ function MatchView({
   );
 }
 
-const HELP_COPY: Record<HelpReason, { lead: string; promise: string; sent: string }> = {
-  business_not_found: {
-    lead: "Thrive needs to find your business online to send customers to it.",
-    promise: "Someone from Thrive will contact you within one business day to help you finish setting up.",
-    sent: "Someone from Thrive will contact you within one business day to find your business together.",
-  },
-  no_sales_channel: {
-    lead: "Thrive needs a place where customers can buy from you to send them there.",
-    promise: "Someone from Thrive will contact you within one business day to find the best place for your ads to send people.",
-    sent: "Someone from Thrive will contact you within one business day to set up where your ads send people.",
-  },
-};
-
-/** A5 and B5: name and phone, both required. Thrive calls or texts them. */
-function HelpView({ reason, me, onBack, onSent }: { reason: HelpReason; me: Me; onBack?: () => void; onSent: () => void }) {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ name?: string; phone?: string; page?: string }>({});
-  const nameRef = useRef<HTMLInputElement>(null);
-  const phoneRef = useRef<HTMLInputElement>(null);
-  const copy = HELP_COPY[reason];
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    const next = {
-      name: name.trim() ? undefined : "Enter your name.",
-      phone: phone.replace(/\D/g, "").length >= 7 ? undefined : phone.trim() ? "Enter a phone number we can call, like (973) 555-0142." : "Enter your phone number.",
-    };
-    setErrors(next);
-    if (next.name) return nameRef.current?.focus();
-    if (next.phone) return phoneRef.current?.focus();
-    setBusy(true);
-    const res = await api<{ id: string }>("/v1/support/requests", { method: "POST", body: { reason, name: name.trim(), phone: phone.trim() } });
-    setBusy(false);
-    if (res.ok) {
-      try {
-        localStorage.setItem(helpKey(me.user.id, reason), "1");
-      } catch {
-        // private mode: the screen still says it was sent
-      }
-      return onSent();
-    }
-    if (res.error.field === "name" || res.error.field === "phone") setErrors({ [res.error.field]: res.error.message });
-    else setErrors({ page: res.error.message });
-  };
-
-  return (
-    <>
-      {onBack && <BackButton onClick={onBack} disabled={busy} />}
-      <h1 className={`serif ${a.title}`}>Let’s set this up together</h1>
-      <p className={a.lead}>{copy.lead}</p>
-      <form className={a.fields} onSubmit={submit} noValidate>
-        <div className={s.works}>
-          <span>{copy.promise}</span>
-        </div>
-        <TextField
-          id="help-name"
-          label="Your name"
-          value={name}
-          onChange={(v) => {
-            setName(v);
-            if (errors.name) setErrors({ ...errors, name: undefined });
-          }}
-          error={errors.name}
-          inputRef={nameRef}
-          autoComplete="name"
-          maxLength={120}
-        />
-        <TextField
-          id="help-phone"
-          label="Phone"
-          type="tel"
-          value={phone}
-          onChange={(v) => {
-            setPhone(v);
-            if (errors.phone) setErrors({ ...errors, phone: undefined });
-          }}
-          error={errors.phone}
-          hint="We’ll call or text you here. We won’t share it."
-          inputRef={phoneRef}
-          autoComplete="tel"
-          inputMode="tel"
-          maxLength={40}
-        />
-        {errors.page && <ErrorLine message={errors.page} />}
-        <button type="submit" className={a.primary} aria-busy={busy}>
-          <BusyLabel busy={busy} idle="Have someone contact me" working="Sending…" />
-        </button>
-      </form>
-    </>
-  );
-}
-
-/** A6 and B6. */
-function HelpSentView({ reason }: { reason: HelpReason }) {
-  return (
-    <>
-      <h1 className={`serif ${a.title}`}>We’ll be in touch</h1>
-      <p className={a.lead}>{HELP_COPY[reason].sent}</p>
-      <div className={s.done} role="status">
-        <Check size={16} />
-        <span>Your setup is saved. When it’s sorted out, you’ll pick up right here.</span>
-      </div>
-    </>
-  );
-}
-
 function PresenceArea({
   value,
   onChange,
@@ -932,6 +711,17 @@ function SellMissedView({
   );
 }
 
+/** "Where you sell", many places: grouped by how people buy, in this order. */
+const PLACE_GROUPS: { title: string; kinds: string[] }[] = [
+  { title: "Messages", kinds: ["social_profile", "whatsapp", "sms"] },
+  { title: "Calls", kinds: ["phone"] },
+  { title: "Delivery", kinds: ["delivery_app", "marketplace"] },
+  { title: "Online orders", kinds: ["online_ordering", "social_shop"] },
+  { title: "Tables and website", kinds: ["booking", "website", "other"] },
+];
+/** More places than this are grouped, and "Looks right" stays pinned to the bottom while the list scrolls. */
+const MANY_PLACES = 5;
+
 function PlacesView({
   lookupId,
   places,
@@ -952,7 +742,10 @@ function PlacesView({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const checked = places.filter((p) => p.checked).length;
-  const unsure = places.filter((p) => p.confidence === "low").length;
+  const many = places.length > MANY_PLACES;
+
+  // Fetch the next screen's code now, so "Looks right" opens it straight away.
+  useEffect(() => router.prefetch(STEP_PATH.connect_facebook), [router]);
 
   const toggle = (id: string) => {
     setError(null);
@@ -964,52 +757,116 @@ function PlacesView({
     if (!checked) return setError("Keep at least one place where people can buy from you.");
     setBusy(true);
     setError(null);
-    const res = await api<{ step: string }>("/v1/business/places", {
+    const res = await api<{ step: Step }>("/v1/business/places", {
       method: "PUT",
       body: { places: places.map((p) => ({ id: p.id, checked: p.checked })) },
     });
     if (res.ok) {
-      rememberStep("budget");
-      preload("/v1/budget");
-      return router.push(STEP_PATH.budget);
+      rememberStep(res.data.step);
+      return router.push(STEP_PATH[res.data.step]);
     }
     setBusy(false);
     if (res.error.code === "wrong_step") router.replace(STEP_PATH[me.onboarding.step]);
     else setError(res.error.message);
   };
 
+  const row = (p: Place) => (
+    <li key={p.id}>
+      <label className={s.place}>
+        <span className={s.box}>
+          <input type="checkbox" checked={p.checked} onChange={() => toggle(p.id)} />
+          {p.checked && <Check />}
+        </span>
+        <span className={s.placeText}>
+          <strong>{p.name}</strong>
+          <span title={p.detail}>{p.detail}</span>
+        </span>
+        <span className={s.placeLabel}>{p.confidence === "low" ? "Not sure" : p.label}</span>
+      </label>
+    </li>
+  );
+
+  const addPanel = (overlay: boolean) => (
+    <MissedPanel
+      label="What did we miss?"
+      placeholder="For example: we also sell at the Saturday farmers market."
+      lookupId={lookupId}
+      onCancel={() => setAdding(false)}
+      onStarted={onStarted}
+      overlay={overlay}
+      onAdded={(place) => {
+        setAdding(false);
+        setPlaces(places.some((p) => p.id === place.id) ? places.map((p) => (p.id === place.id ? place : p)) : [...places, place]);
+      }}
+    />
+  );
+
+  const lead = places.every((p) => p.source === "user")
+    ? "Here’s where customers can buy from you. Add any other places you sell."
+    : `${many ? `We found ${places.length} places` : "We found these places"} where customers can buy from you. Uncheck any that are wrong.`;
+
+  if (many) {
+    const sure = places.filter((p) => p.confidence !== "low");
+    const unsure = places.filter((p) => p.confidence === "low");
+    const groups = PLACE_GROUPS.map((g) => ({ ...g, items: sure.filter((p) => g.kinds.includes(p.kind)) }));
+    const known = new Set(PLACE_GROUPS.flatMap((g) => g.kinds));
+    groups[groups.length - 1]!.items.push(...sure.filter((p) => !known.has(p.kind)));
+    return (
+      <>
+        <BackButton onClick={onBack} disabled={busy} />
+        <h1 className={`serif ${a.title}`}>Where you sell</h1>
+        <p className={a.lead}>{lead}</p>
+        <div className={a.fields}>
+          {groups
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <section key={g.title} className={s.placeGroup} aria-label={g.title}>
+                <p className={s.placeGroupHead}>
+                  <span>{g.title}</span>
+                  <span>
+                    {g.items.filter((p) => p.checked).length} of {g.items.length}
+                  </span>
+                </p>
+                <ul className={s.places}>{g.items.map(row)}</ul>
+              </section>
+            ))}
+          {unsure.length > 0 && (
+            <details className={s.placeGroup}>
+              <summary className={s.placeGroupHead}>
+                <span>Not sure these are you · {unsure.length}</span>
+                <span>Open to check them</span>
+              </summary>
+              <ul className={s.places}>{unsure.map(row)}</ul>
+            </details>
+          )}
+          {adding ? (
+            addPanel(false)
+          ) : (
+            <button type="button" className={`${a.link} ${s.addLink}`} onClick={() => (setError(null), setAdding(true))}>
+              + Add a place we missed
+            </button>
+          )}
+        </div>
+        <div className={s.pinBar}>
+          {error && <ErrorLine message={error} />}
+          <div className={s.pinBarRow}>
+            <span className={s.count}>{checked} checked</span>
+            <button type="button" className={a.primary} onClick={save} aria-busy={busy}>
+              <BusyLabel busy={busy} idle="Looks right" working="Saving…" />
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <BackButton onClick={onBack} disabled={busy} />
       <h1 className={`serif ${a.title}`}>Where you sell</h1>
-      <p className={a.lead}>
-        {places.every((p) => p.source === "user")
-          ? "Here’s where customers can buy from you. Add any other places you sell."
-          : `${places.length > 5 ? `We found ${places.length} places` : "We found these places"} where customers can buy from you. Uncheck any that are wrong.`}
-      </p>
-      {places.length > 5 && (
-        <p className={s.count} style={{ marginBottom: 24 }}>
-          {checked} checked{unsure ? ` · ${unsure} not sure` : ""}
-        </p>
-      )}
+      <p className={a.lead}>{lead}</p>
       <div className={a.fields}>
-        <ul className={s.places}>
-          {places.map((p) => (
-            <li key={p.id}>
-              <label className={s.place}>
-                <span className={s.box}>
-                  <input type="checkbox" checked={p.checked} onChange={() => toggle(p.id)} />
-                  {p.checked && <Check />}
-                </span>
-                <span className={s.placeText}>
-                  <strong>{p.name}</strong>
-                  <span title={p.detail}>{p.detail}</span>
-                </span>
-                <span className={s.placeLabel}>{p.confidence === "low" ? "Not sure" : p.label}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
+        <ul className={s.places}>{places.map(row)}</ul>
         {/* The link and "Looks right" keep their space while the box is open, so nothing on the page moves. */}
         <div className={s.addArea} data-open={adding || undefined}>
           <button
@@ -1037,22 +894,7 @@ function PlacesView({
           >
             <BusyLabel busy={busy} idle="Looks right" working="Saving…" />
           </button>
-          {adding && (
-            <div className={s.addOverlay}>
-              <MissedPanel
-                label="What did we miss?"
-                placeholder="For example: we also sell at the Saturday farmers market."
-                lookupId={lookupId}
-                onCancel={() => setAdding(false)}
-                onStarted={onStarted}
-                overlay
-                onAdded={(place) => {
-                  setAdding(false);
-                  setPlaces(places.some((p) => p.id === place.id) ? places.map((p) => (p.id === place.id ? place : p)) : [...places, place]);
-                }}
-              />
-            </div>
-          )}
+          {adding && <div className={s.addOverlay}>{addPanel(true)}</div>}
         </div>
       </div>
     </>

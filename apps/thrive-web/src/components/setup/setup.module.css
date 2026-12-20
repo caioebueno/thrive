@@ -55,7 +55,7 @@
 .stepText {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .stepText strong {
@@ -139,7 +139,7 @@
   border-radius: 50%;
   background: #fff;
   color: #1877f2;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   display: grid;
@@ -168,7 +168,8 @@
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  padding: 13px 17px;
+  /* 1px border + 11/15 = 12/16 inside; the checked 2px border keeps the same size */
+  padding: 11px 15px;
   border-radius: var(--radius-field);
   border: 1px solid var(--field-border);
   cursor: pointer;
@@ -181,7 +182,7 @@
 }
 
 .option:has(input:checked) {
-  padding: 12px 16px;
+  padding: 10px 14px;
   border: 2px solid var(--green);
 }
 
@@ -289,7 +290,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .checkText strong {
@@ -366,7 +367,7 @@
   font: inherit;
   font-size: 14px;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 20px;
   color: var(--ink-muted);
   border-radius: 4px;
   cursor: pointer;
@@ -894,7 +895,7 @@ button.outline {
 }
 
 .bizText .bizLink {
-  font-size: 13px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -910,4 +911,243 @@ button.outline {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* Budget: "a week" inside the amount field */
+.moneyUnit {
+  flex: none;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--ink-muted);
+}
+
+/* Budget: "What this money does" */
+.does {
+  padding: var(--space-2);
+  border-radius: var(--radius-field);
+  background: var(--green-soft);
+}
+
+.doesTitle {
+  margin: 0 0 var(--space-1);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.does ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.does li {
+  display: flex;
+  gap: var(--space-1);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.does li svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--green);
+}
+
+/* Long lists (Pick, Where you sell): the action stays on screen while the page scrolls */
+.pinBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) calc(-1 * var(--space-2)) 0;
+  padding: var(--space-2);
+  background: var(--paper);
+  box-shadow: 0 -1px 0 var(--hairline), 0 -8px 16px -8px rgb(0 0 0 / 0.08);
+}
+
+.pinBarRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.pinBarRow > button {
+  flex: 1;
+}
+
+.pinHint {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+/* "Read-only" and "No ad access" on rows you can't pick */
+.tag {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 8px;
+  border-radius: var(--radius-full);
+  background: var(--hairline);
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+.readOnlyNote {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--radius-field);
+  background: #f1f1ec;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink);
+}
+
+/* "Not sure how? Get help": the team-help path on the Missing screens */
+.helpCard {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-field);
+  background: var(--green-soft);
+}
+
+.helpCard > svg {
+  flex: none;
+  color: var(--green);
+}
+
+.helpCardText {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.helpCardText strong {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+}
+
+.helpCardText span {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.helpButton {
+  flex: none;
+  height: 40px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--green);
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  color: var(--green);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.helpButton:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Connect: "Help me create one", the green outline path for people without an ad account */
+.helpOutline {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+/* Read-only: numbered steps */
+.numbered {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.numbered li {
+  display: flex;
+  gap: 12px;
+}
+
+.numbered .num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Where you sell, many places: grouped by how people buy */
+.placeGroup + .placeGroup {
+  margin-top: var(--space-3);
+}
+
+.placeGroupHead {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.placeGroupHead span:last-child {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Pick, many: "9 found" at the right of the legend */
+.legendRow {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.legendRow span {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+a.secondary {
+  text-decoration: none;
+}
+
+p.or {
+  margin: 0;
+}
+
+.readOnlyNote svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-muted);
 }

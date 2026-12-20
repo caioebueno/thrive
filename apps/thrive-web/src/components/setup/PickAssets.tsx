@@ -3,10 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, preload, type ApiErrorBody } from "@/lib/api";
-import { rememberStep, STEP_PATH, startFacebookConnect, useMe, type Me } from "@/lib/session";
-import { AlertCircle, Spinner } from "../icons";
+import { rememberStep, STEP_PATH, startFacebookConnect, useMe, type Me, type Step } from "@/lib/session";
+import { AlertCircle, Info, MessageCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
+import { HelpSentView, HelpView, helpAsked, type HelpReason } from "./HelpRequest";
 
 type Missing = "page" | "ad_account" | "payment_method";
 
@@ -18,12 +19,16 @@ interface AdAccount {
   has_payment_method: boolean;
   payment_label: string | null;
   can_advertise: boolean;
+  /** The person's role only lets them look. Shown greyed out with "Read-only". */
+  read_only: boolean;
 }
 
 interface Page {
   id: string;
   name: string;
   followers: number | null;
+  /** False when their role on the Page doesn't let them advertise for it. */
+  can_advertise: boolean;
 }
 
 interface Assets {
@@ -52,6 +57,8 @@ export function PickAssets() {
   const [loadError, setLoadError] = useState<ApiErrorBody | null>(null);
   const [checking, setChecking] = useState(false);
   const [stillMissing, setStillMissing] = useState(false);
+  // "Get help" on the Missing and Read-only screens: Thrive calls them and sets it up with them.
+  const [help, setHelp] = useState<{ reason: HelpReason; sent: boolean } | null>(null);
 
   const load = useCallback(
     async (refresh: boolean) => {
@@ -81,7 +88,7 @@ export function PickAssets() {
   }, [me, load]);
 
   // Fetch the next screen's code now, so Continue opens it straight away.
-  useEffect(() => router.prefetch(STEP_PATH.business), [router]);
+  useEffect(() => router.prefetch(STEP_PATH.budget), [router]);
 
   // Coming back from the Facebook tab: check again quietly.
   useEffect(() => {
@@ -105,6 +112,11 @@ export function PickAssets() {
   };
 
   if (!me) return <AssetsLoading />;
+
+  if (help?.sent) return <HelpSentView reason={help.reason} />;
+  if (help) {
+    return <HelpView reason={help.reason} me={me} onBack={() => setHelp(null)} onSent={() => setHelp({ ...help, sent: true })} />;
+  }
 
   if (loadError) {
     return (
@@ -134,8 +146,23 @@ export function PickAssets() {
 
   if (!assets) return <AssetsLoading />;
 
+  const askHelp = (reason: HelpReason) => setHelp({ reason, sent: helpAsked(me.user.id, reason) });
+
+  // Ad accounts are there, but every one is read-only.
+  if (assets.missing.join(",") === "ad_account" && assets.ad_accounts.some((x) => x.read_only)) {
+    return <ReadOnlyView assets={assets} onHelp={() => askHelp("no_ad_account")} />;
+  }
+
   if (assets.missing.length) {
-    return <MissingView assets={assets} checking={checking} stillMissing={stillMissing} onCheck={checkAgain} />;
+    return (
+      <MissingView
+        assets={assets}
+        checking={checking}
+        stillMissing={stillMissing}
+        onCheck={checkAgain}
+        onHelp={() => askHelp(assets.missing.includes("page") ? "no_facebook_page" : "no_ad_account")}
+      />
+    );
   }
 
   return <PickView assets={assets} me={me} />;
@@ -143,11 +170,11 @@ export function PickAssets() {
 
 function PickView({ assets, me }: { assets: Assets; me: Me }) {
   const router = useRouter();
-  const ready = assets.ad_accounts.filter((x) => x.can_advertise);
-  const [accountId, setAccountId] = useState(
-    (ready.find((x) => x.has_payment_method) ?? ready[0] ?? assets.ad_accounts[0])?.id ?? "",
-  );
-  const [pageId, setPageId] = useState(assets.pages[0]?.id ?? "");
+  // Nothing is picked for them: they choose both.
+  const [accountId, setAccountId] = useState("");
+  const [pageId, setPageId] = useState("");
+  const many = assets.ad_accounts.length + assets.pages.length > 4;
+  const readOnly = assets.ad_accounts.some((x) => x.read_only) || assets.pages.some((p) => !p.can_advertise);
   const [busy, setBusy] = useState<"save" | "reconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -155,14 +182,14 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
     if (busy) return;
     setBusy("save");
     setError(null);
-    const res = await api<{ step: string }>("/v1/facebook/selection", {
+    const res = await api<{ step: Step }>("/v1/facebook/selection", {
       method: "PUT",
       body: { ad_account_id: accountId, page_id: pageId },
     });
     if (res.ok) {
-      rememberStep("business");
-      preload("/v1/business");
-      router.push(STEP_PATH.business);
+      rememberStep(res.data.step);
+      preload("/v1/budget");
+      router.push(STEP_PATH[res.data.step]);
       return;
     }
     setBusy(null);
@@ -184,7 +211,11 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
   return (
     <>
       <h1 className={`serif ${a.title}`}>Pick your ad account</h1>
-      <p className={a.lead}>We found these in your Facebook account.</p>
+      <p className={a.lead}>
+        {many
+          ? `We found ${plural(assets.ad_accounts.length, "ad account")} and ${plural(assets.pages.length, "Page")}.`
+          : "We found these in your Facebook account."}
+      </p>
       <form
         className={a.fields}
         onSubmit={(e) => {
@@ -193,7 +224,9 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
         }}
       >
         <fieldset className={s.group}>
-          <legend>Ad account</legend>
+          <legend className={s.legendRow}>
+            Ad account{many && <span>{assets.ad_accounts.length} found</span>}
+          </legend>
           {assets.ad_accounts.map((x) => (
             <label key={x.id} className={s.option}>
               <input
@@ -208,51 +241,82 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
                 <strong>{x.name}</strong>
                 <span>{accountLine(x)}</span>
               </span>
+              {x.read_only && <span className={s.tag}>Read-only</span>}
             </label>
           ))}
         </fieldset>
         <fieldset className={s.group}>
-          <legend>Facebook page</legend>
+          <legend className={s.legendRow}>
+            Facebook page{many && <span>{assets.pages.length} found</span>}
+          </legend>
           {assets.pages.map((p) => (
             <label key={p.id} className={s.option}>
-              <input type="radio" name="page" value={p.id} checked={pageId === p.id} onChange={() => setPageId(p.id)} />
+              <input
+                type="radio"
+                name="page"
+                value={p.id}
+                checked={pageId === p.id}
+                disabled={!p.can_advertise}
+                onChange={() => setPageId(p.id)}
+              />
               <span className={s.optionText}>
                 <strong>{p.name}</strong>
-                <span>{p.followers === null ? "Facebook page" : `${p.followers.toLocaleString("en-US")} followers`}</span>
+                <span>
+                  {!p.can_advertise
+                    ? "You can’t advertise for this Page"
+                    : p.followers === null
+                      ? "Facebook page"
+                      : `${p.followers.toLocaleString("en-US")} followers`}
+                </span>
               </span>
+              {!p.can_advertise && <span className={s.tag}>No ad access</span>}
             </label>
           ))}
         </fieldset>
-        {error && (
-          <div className={a.pageError} role="alert">
-            <span className={a.icon}>
-              <AlertCircle />
+        {readOnly && (
+          <p className={s.readOnlyNote}>
+            <Info />
+            <span>
+              Greyed out means your Facebook role there is read-only. To use one, ask its admin to make you an <strong>Advertiser</strong>, then
+              reconnect.
             </span>
-            <span>{error}</span>
-          </div>
+          </p>
         )}
-        <button type="submit" className={a.primary} style={{ marginTop: 8 }} disabled={!accountId || !pageId} aria-busy={busy === "save"}>
-          {busy === "save" ? (
-            <>
-              <Spinner />
-              Saving…
-            </>
-          ) : (
-            "Continue"
+        <p className={a.alt} style={{ marginTop: 0 }}>
+          Missing something?{" "}
+          <button type="button" className={a.link} onClick={reconnect} disabled={busy !== null}>
+            {busy === "reconnect" ? "Opening Facebook…" : "Reconnect Facebook"}
+          </button>
+        </p>
+        {/* Continue stays on screen while a long list scrolls. */}
+        <div className={s.pinBar}>
+          {error && (
+            <div className={a.pageError} role="alert">
+              <span className={a.icon}>
+                <AlertCircle />
+              </span>
+              <span>{error}</span>
+            </div>
           )}
-        </button>
+          {(!accountId || !pageId) && <p className={s.pinHint}>Pick an ad account and a Page to continue</p>}
+          <button type="submit" className={a.primary} disabled={!accountId || !pageId} aria-busy={busy === "save"}>
+            {busy === "save" ? (
+              <>
+                <Spinner />
+                Saving…
+              </>
+            ) : (
+              "Continue"
+            )}
+          </button>
+        </div>
       </form>
-      <p className={a.alt}>
-        Missing something?{" "}
-        <button type="button" className={a.link} onClick={reconnect} disabled={busy !== null}>
-          {busy === "reconnect" ? "Opening Facebook…" : "Reconnect Facebook"}
-        </button>
-      </p>
     </>
   );
 }
 
 function accountLine(x: AdAccount): string {
+  if (x.read_only) return "You can look, but not run ads";
   if (!x.can_advertise) return `${x.currency} · Turned off in Facebook`;
   const spend = x.last_spend_at ? `Last spend ${daysAgo(x.last_spend_at)}` : "No spend yet";
   return `${x.currency} · ${spend}${x.has_payment_method ? "" : " · No card yet"}`;
@@ -299,11 +363,13 @@ function MissingView({
   checking,
   stillMissing,
   onCheck,
+  onHelp,
 }: {
   assets: Assets;
   checking: boolean;
   stillMissing: boolean;
   onCheck: () => void;
+  onHelp: () => void;
 }) {
   const miss = new Set(assets.missing);
   const copy = COPY[assets.missing.join(",")] ?? COPY["page,ad_account"]!;
@@ -358,7 +424,106 @@ function MissingView({
         ) : (
           <p className={a.fine}>{copy.fine}</p>
         )}
+        {miss.has("payment_method") && !miss.has("page") ? (
+          <p className={a.alt} style={{ marginTop: 0 }}>
+            Stuck?{" "}
+            <button type="button" className={a.link} onClick={onHelp}>
+              Get help
+            </button>
+          </p>
+        ) : (
+          <div className={s.helpCard}>
+            <MessageCircle />
+            <span className={s.helpCardText}>
+              <strong>Not sure how?</strong>
+              <span>Our team can set it up with you.</span>
+            </span>
+            <button type="button" className={s.helpButton} onClick={onHelp}>
+              Get help
+            </button>
+          </div>
+        )}
       </div>
+    </>
+  );
+}
+
+/** Every ad account they have is read-only: they need Advertiser access, or a new account. */
+function ReadOnlyView({ assets, onHelp }: { assets: Assets; onHelp: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reconnect = async () => {
+    if (busy) return;
+    setBusy(true);
+    const problem = await startFacebookConnect();
+    if (problem) {
+      setBusy(false);
+      setError(problem);
+    }
+  };
+  const one = assets.ad_accounts.length === 1;
+  return (
+    <>
+      <h1 className={`serif ${a.title}`}>{one ? "Your ad account is read-only" : "Your ad accounts are read-only"}</h1>
+      <p className={a.lead}>Thrive needs to run ads for you, and your role on {one ? "this account" : "these accounts"} only lets you look.</p>
+      <div className={a.fields}>
+        <fieldset className={s.group} disabled>
+          {assets.ad_accounts.map((x) => (
+            <label key={x.id} className={s.option}>
+              <input type="radio" name="ad_account" value={x.id} disabled />
+              <span className={s.optionText}>
+                <strong>{x.name}</strong>
+                <span>{accountLine(x)}</span>
+              </span>
+              {x.read_only && <span className={s.tag}>Read-only</span>}
+            </label>
+          ))}
+        </fieldset>
+        <ol className={s.numbered}>
+          <li>
+            <span className={s.num}>1</span>
+            <span className={s.checkText}>
+              <strong>Ask the account’s admin for Advertiser access</strong>
+              <span>In Meta Business Settings, under Ad accounts → People.</span>
+            </span>
+          </li>
+          <li>
+            <span className={s.num}>2</span>
+            <span className={s.checkText}>
+              <strong>Come back and reconnect Facebook</strong>
+              <span>We’ll pick it up right away.</span>
+            </span>
+          </li>
+        </ol>
+        {error && (
+          <div className={a.pageError} role="alert">
+            <span className={a.icon}>
+              <AlertCircle />
+            </span>
+            <span>{error}</span>
+          </div>
+        )}
+        <button type="button" className={a.primary} onClick={reconnect} aria-busy={busy}>
+          {busy ? (
+            <>
+              <Spinner />
+              Opening Facebook…
+            </>
+          ) : (
+            "Reconnect Facebook"
+          )}
+        </button>
+        <a className={s.secondary} href={assets.create_links.ad_account} target="_blank" rel="noopener noreferrer">
+          Make a new ad account
+          <span className="visually-hidden"> (opens Facebook in a new tab)</span>
+        </a>
+      </div>
+      <p className={a.alt}>
+        Not sure who the admin is?{" "}
+        <button type="button" className={a.link} onClick={onHelp}>
+          We’ll help
+        </button>
+      </p>
     </>
   );
 }
@@ -401,4 +566,8 @@ function CheckRow({
       )}
     </li>
   );
+}
+
+function plural(n: number, one: string): string {
+  return `${n} ${one}${n === 1 ? "" : "s"}`;
 }

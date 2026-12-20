@@ -2,10 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
-import { api, load, preload } from "@/lib/api";
+import { api, load } from "@/lib/api";
 import { applyEdit, display, formatMoney, fromMinor, moneyFormat, plainFromPaste, toMinor } from "@/lib/money";
 import { rememberStep, STEP_PATH, useMe, type Me, type Step } from "@/lib/session";
-import { AlertCircle, ArrowLeft, Spinner } from "../icons";
+import { AlertCircle, ArrowLeft, Check, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
 import { StepLoading } from "./StepLoading";
@@ -40,9 +40,19 @@ export function BudgetStep() {
   }, [me, router]);
 
   if (loadError) return <ErrorLine message={loadError} />;
-  if (!me || !budget) return <StepLoading title="Set your budget" lead="The most we’ll ever spend. Often less, never more." />;
+  if (!me || !budget) return <StepLoading title="Your weekly ad budget" lead={LEAD} />;
   return <BudgetForm me={me} budget={budget} />;
 }
+
+const LEAD = "This is what you spend on Facebook and Instagram ads. It’s what brings you new customers.";
+
+/** "What this money does": the budget is ad spend on Meta, and it is what brings results. */
+const DOES = [
+  "Pays Meta to show your ads to people near you",
+  "Thrive puts it where it brings the most orders, calls and messages",
+  "More budget means more people see you",
+  "We never spend more than this. Often less.",
+];
 
 function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
   const router = useRouter();
@@ -141,7 +151,6 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
     const res = await api<{ step: Step }>("/v1/setup/back", { method: "POST" });
     if (res.ok) {
       rememberStep(res.data.step);
-      preload("/v1/business");
       return router.push(STEP_PATH[res.data.step]);
     }
     setBusy(null);
@@ -163,12 +172,12 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
           Back
         </button>
       )}
-      <h1 className={`serif ${a.title}`}>Set your budget</h1>
-      <p className={a.lead}>The most we’ll ever spend. Often less, never more.</p>
+      <h1 className={`serif ${a.title}`}>Your weekly ad budget</h1>
+      <p className={a.lead}>{LEAD}</p>
       <form className={a.fields} onSubmit={submit} noValidate>
         <div className={a.field}>
           <label className={a.label} htmlFor="weekly-budget">
-            Weekly budget
+            Weekly spend on Meta ads
             <span className="sr-only">, in {f.name}</span>
           </label>
           <div className={s.money} data-invalid={errors.amount ? true : undefined}>
@@ -198,12 +207,26 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
               aria-describedby={errors.amount ? "weekly-budget-error" : undefined}
             />
             {f.signAfter && signEl}
+            <span className={s.moneyUnit} aria-hidden="true">
+              a week
+            </span>
           </div>
           {errors.amount && (
             <p id="weekly-budget-error" className={a.fieldError}>
               {errors.amount}
             </p>
           )}
+        </div>
+        <div className={s.does}>
+          <p className={s.doesTitle}>What this money does</p>
+          <ul>
+            {DOES.map((line) => (
+              <li key={line}>
+                <Check size={16} />
+                <span>{line}</span>
+              </li>
+            ))}
+          </ul>
         </div>
         {errors.page && <ErrorLine message={errors.page} />}
         <button type="submit" className={a.primary} aria-busy={busy === "save"}>
@@ -217,7 +240,7 @@ function BudgetForm({ me, budget }: { me: Me; budget: Budget }) {
           )}
         </button>
       </form>
-      <p className={`${s.note} ${s.budgetNote}`}>Meta charges your card. You can change this any time.</p>
+      <p className={`${s.note} ${s.budgetNote}`}>Meta charges your card directly for ads. You can change this any time.</p>
     </>
   );
 }
