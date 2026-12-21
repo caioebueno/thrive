@@ -52,8 +52,9 @@ export const CheckPlacesBody = z.object({
 });
 
 export const SupportRequestBody = z.object({
-  reason: z.enum(["no_online_presence", "business_not_found", "no_sales_channel"]),
-  /** Required for business_not_found and no_sales_channel: Thrive calls or texts them. */
+  /** no_ad_account and no_facebook_page: "Help me create one" on Connect, and "Get help" on the Missing screens. */
+  reason: z.enum(["no_online_presence", "business_not_found", "no_sales_channel", "no_ad_account", "no_facebook_page"]),
+  /** Required for every reason but no_online_presence: Thrive calls or texts them. */
   name: z.string().trim().max(120).optional(),
   phone: z.string().trim().max(40).optional(),
   note: z.string().trim().max(1000).optional(),

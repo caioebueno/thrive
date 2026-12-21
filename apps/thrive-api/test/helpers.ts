@@ -69,7 +69,7 @@ export function memoryStore(clock: () => Date) {
     async consumeLink(linkId, email, now) {
       let user = [...users.values()].find((u) => u.email === email);
       if (!user) {
-        user = { id: `u${++seq}`, email, step: "connect_facebook", business: null };
+        user = { id: `u${++seq}`, email, step: "business", business: null };
         users.set(user.id, user);
       }
       for (const l of links) if (l.id === linkId || (l.email === email && !l.usedAt)) l.usedAt = now;
@@ -127,10 +127,11 @@ export const account = (over: Partial<MetaAdAccount> = {}): MetaAdAccount => ({
   hasPaymentMethod: true,
   paymentLabel: "Visa ending 4242",
   amountSpentCents: 12000,
+  canAdvertise: true,
   ...over,
 });
 
-export const page = (over: Partial<MetaPage> = {}): MetaPage => ({ id: "p1", name: "Thrive", followers: 2140, ...over });
+export const page = (over: Partial<MetaPage> = {}): MetaPage => ({ id: "p1", name: "Thrive", followers: 2140, canAdvertise: true, ...over });
 
 /** Fake Meta with settable answers; records the calls routes make. */
 export function fakeMeta() {

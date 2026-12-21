@@ -140,8 +140,8 @@ describe("PUT /v1/budget", () => {
 });
 
 describe("Back from the budget step", () => {
-  it("returns to Your business and keeps the saved places", async () => {
-    expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "business" });
+  it("returns to Pick and keeps the saved places", async () => {
+    expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "pick_assets" });
   });
 
   it("isn't offered once setting up has started", async () => {

@@ -46,12 +46,22 @@ export interface MetaAdAccount {
   /** Card label Meta shows, like "Visa ending 4242", when it gives one. */
   paymentLabel: string | null;
   amountSpentCents: number;
+  /** False when the person's role on the account can only look (no ADVERTISE or MANAGE task). */
+  canAdvertise: boolean;
 }
 
 export interface MetaPage {
   id: string;
   name: string;
   followers: number | null;
+  /** False when the person's role on the Page doesn't let them advertise for it. */
+  canAdvertise: boolean;
+}
+
+/** Tasks that let someone run ads. Meta leaves the list out for some roles; then nothing is blocked. */
+const AD_TASKS = ["ADVERTISE", "MANAGE"];
+export function hasAdTask(tasks: string[] | undefined): boolean {
+  return !tasks || tasks.some((t) => AD_TASKS.includes(t));
 }
 
 /** One ad's results for one calendar month, as Meta's insights report them. */
@@ -276,8 +286,9 @@ export function graphClient(opts: { appId: string; appSecret: string; version: s
         amount_spent?: string;
         funding_source?: string;
         funding_source_details?: { display_string?: string };
+        user_tasks?: string[];
       }>("me/adaccounts", {
-        fields: "id,name,currency,account_status,amount_spent,funding_source,funding_source_details",
+        fields: "id,name,currency,account_status,amount_spent,funding_source,funding_source_details,user_tasks",
         access_token: token,
       });
       return rows.map((r) => ({
@@ -289,15 +300,16 @@ export function graphClient(opts: { appId: string; appSecret: string; version: s
         paymentLabel: r.funding_source_details?.display_string ?? null,
         // amount_spent is in the account's minor unit already (cents for USD).
         amountSpentCents: Number(r.amount_spent ?? 0) || 0,
+        canAdvertise: hasAdTask(r.user_tasks),
       }));
     },
 
     async pages(token) {
-      const rows = await all<{ id: string; name: string; followers_count?: number }>("me/accounts", {
-        fields: "id,name,followers_count",
+      const rows = await all<{ id: string; name: string; followers_count?: number; tasks?: string[] }>("me/accounts", {
+        fields: "id,name,followers_count,tasks",
         access_token: token,
       });
-      return rows.map((r) => ({ id: r.id, name: r.name, followers: r.followers_count ?? null }));
+      return rows.map((r) => ({ id: r.id, name: r.name, followers: r.followers_count ?? null, canAdvertise: hasAdTask(r.tasks) }));
     },
 
     async lastSpendAt(token, adAccountId) {

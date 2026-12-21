@@ -207,8 +207,11 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     if (confirmed === 0) {
       throw new ApiError(422, "none_checked", "Keep at least one place where people can buy from you.");
     }
-    await store.setStep(userId, "budget");
-    return { step: "budget" as Step };
+    // Next is Connect Facebook. Someone who already connected (and picked) earlier keeps their place.
+    const c = await store.getConnection(userId);
+    const next: Step = c?.adAccountId && c.pageId ? "budget" : c ? "pick_assets" : "connect_facebook";
+    await store.setStep(userId, next);
+    return { step: next };
   });
 
   app.post("/support/requests", { config: { rateLimit: { max: 5, timeWindow: "1 hour" } } }, async (req, reply) => {
@@ -216,7 +219,7 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     const body = SupportRequestBody.parse(req.body);
     const me = await store.findMe(userId);
     if (!me) throw new ApiError(401, "not_signed_in", "Log in to continue.");
-    if (body.reason === "business_not_found" || body.reason === "no_sales_channel") {
+    if (body.reason !== "no_online_presence") {
       // "Let's set this up together": Thrive calls or texts them, so name and phone are required.
       if (!body.name) throw new ApiError(422, "invalid", "Enter your name.", "name");
       const phone = body.phone ? parsePhone(body.phone) : null;
