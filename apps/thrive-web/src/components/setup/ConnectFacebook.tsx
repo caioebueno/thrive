@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { startFacebookConnect, useMe, type Me } from "@/lib/session";
+import { startFacebookConnect, useMe, useResetOnReturn, type Me } from "@/lib/session";
 import { AlertCircle, MessageCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
@@ -42,6 +42,7 @@ export function ConnectFacebook({ reason }: { reason?: ConnectReason }) {
   // "Help me create one": no ad account yet, so Thrive calls them and makes one with them.
   const [help, setHelp] = useState<"form" | "sent" | null>(null);
   const back = useStepBack(me ?? FALLBACK_ME, setError);
+  useResetOnReturn(() => setBusy(false));
 
   useEffect(() => {
     if (me && helpAsked(me.user.id, "no_ad_account")) setHelp("sent");

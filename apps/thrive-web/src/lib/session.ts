@@ -82,3 +82,20 @@ export async function startFacebookConnect(): Promise<string | null> {
   window.location.assign(res.data.auth_url);
   return null;
 }
+
+/**
+ * Runs `reset` when the browser shows this page again from its back/forward cache,
+ * e.g. after they open Facebook and press Back. The page comes back exactly as it was
+ * left, so a button that said "Opening Facebook…" would stay busy and block the screen.
+ */
+export function useResetOnReturn(reset: () => void) {
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) reset();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+    // reset only sets state, so the first one is enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
