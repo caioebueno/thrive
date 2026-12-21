@@ -37,6 +37,8 @@ export interface SetupDeps {
   createPausedCampaign: boolean;
   now?: () => Date;
   log?: FastifyBaseLogger;
+  /** Starts reading the owner's Meta history once setup is ready. Not set: no read. */
+  readMeta?: (userId: string) => Promise<void>;
 }
 
 /** Why setup stopped. The screen shows a message for each; all can be tried again. */
@@ -100,10 +102,11 @@ export async function runSetup(deps: SetupDeps, job: SetupJob): Promise<void> {
       steps.push({ key: "campaign", state: "done", detail: `${id} (PAUSED)` });
     }
 
-    // 3. Ready: move the step on, then email. A failed email doesn't undo setup.
+    // 3. Done on Meta. The owner stays on "Setting up" until the team publishes their first plan
+    //    (openFirstDay), so the step doesn't move here and the "ready" email waits too.
     await deps.setup.update(setup.id, { status: "ready", steps, finishedAt: now(), error: null });
-    if ((await deps.auth.getStep(setup.userId)) === "setting_up") await deps.auth.setStep(setup.userId, "ready");
-    await sendReadyEmail(deps, setup.userId, setup.id, steps, now);
+    // Past ads and pixels, in the background: the agents need them for the first plan. A failure to start it doesn't touch setup.
+    await deps.readMeta?.(setup.userId).catch((err) => deps.log?.warn({ err, setupId: setup.id }, "meta read did not start"));
   } catch (err) {
     const failure =
       err instanceof SetupFailure
@@ -130,10 +133,24 @@ async function metaCall<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function sendReadyEmail(deps: SetupDeps, userId: string, setupId: string, steps: SetupStep[], now: () => Date) {
+export type FirstDayDeps = Pick<SetupDeps, "setup" | "auth" | "mailer" | "webUrl" | "now" | "log">;
+
+/**
+ * The first plan was published: the owner leaves "Setting up" for the journal and gets the "ready" email.
+ * Only from setting_up, so publishing again or for an owner already in the app does nothing. True when it moved the step.
+ */
+export async function openFirstDay(deps: FirstDayDeps, userId: string): Promise<boolean> {
+  if ((await deps.auth.getStep(userId)) !== "setting_up") return false;
+  await deps.auth.setStep(userId, "ready");
+  const setup = await deps.setup.get(userId);
+  await sendReadyEmail(deps, userId, setup?.id ?? null, setup?.steps ?? [], () => deps.now?.() ?? new Date());
+  return true;
+}
+
+async function sendReadyEmail(deps: FirstDayDeps, userId: string, setupId: string | null, steps: SetupStep[], now: () => Date) {
   const me = await deps.auth.findMe(userId);
   if (!deps.mailer || !me) {
-    await deps.setup.update(setupId, { steps: [...steps, { key: "email", state: "skipped", detail: "no mailer" }] });
+    if (setupId) await deps.setup.update(setupId, { steps: [...steps, { key: "email", state: "skipped", detail: "no mailer" }] });
     return;
   }
   try {
@@ -142,10 +159,10 @@ async function sendReadyEmail(deps: SetupDeps, userId: string, setupId: string, 
       businessName: me.business?.name ?? "your business",
       link: `${deps.webUrl}${STEP_PATH.ready}`,
     });
-    await deps.setup.update(setupId, { emailedAt: now(), steps: [...steps, { key: "email", state: "done" }] });
+    if (setupId) await deps.setup.update(setupId, { emailedAt: now(), steps: [...steps, { key: "email", state: "done" }] });
   } catch (err) {
     deps.log?.warn({ err, setupId }, "setup ready email failed");
-    await deps.setup.update(setupId, { steps: [...steps, { key: "email", state: "failed", detail: (err as Error).message.slice(0, 200) }] });
+    if (setupId) await deps.setup.update(setupId, { steps: [...steps, { key: "email", state: "failed", detail: (err as Error).message.slice(0, 200) }] });
   }
 }
 

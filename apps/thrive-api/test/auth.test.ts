@@ -83,10 +83,10 @@ describe("rate limits", () => {
 });
 
 describe("GET /v1/auth/verify", () => {
-  it("creates the user, sets the session cookie and opens Connect Facebook", async () => {
+  it("creates the user, sets the session cookie and opens Your business", async () => {
     const { res, cookie } = await signIn();
     expect(res.statusCode).toBe(302);
-    expect(res.headers.location).toBe(`${WEB}/setup/connect`);
+    expect(res.headers.location).toBe(`${WEB}/setup/business`);
     expect(cookie.startsWith("thrive_session=")).toBe(true);
     expect(String(res.headers["set-cookie"])).toMatch(/HttpOnly/i);
     expect(t.mem.users.size).toBe(1);
@@ -122,7 +122,7 @@ describe("GET /v1/auth/verify", () => {
     t.advance(61_000);
     await post("/v1/auth/login", { email: "owner@business.com" });
     const [older, newer] = t.sent.map((s) => `/v1/auth/verify?token=${tokenFrom(s.link)}`);
-    expect((await t.app.inject({ method: "GET", url: newer! })).headers.location).toBe(`${WEB}/setup/connect`);
+    expect((await t.app.inject({ method: "GET", url: newer! })).headers.location).toBe(`${WEB}/setup/business`);
     expect((await t.app.inject({ method: "GET", url: older! })).headers.location).toBe(`${WEB}/login?error=link_expired`);
   });
 
@@ -140,7 +140,7 @@ describe("GET /v1/me", () => {
     expect(res.json()).toMatchObject({
       user: { email: "owner@business.com" },
       business: null,
-      onboarding: { step: "connect_facebook", can_go_back: false },
+      onboarding: { step: "business", can_go_back: false },
     });
   });
 

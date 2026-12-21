@@ -7,7 +7,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Onboarding steps, in order. See src/lib/onboarding.ts.
+/// Onboarding steps. The order owners go through is STEPS in src/lib/onboarding.ts (business comes first).
 enum Step {
   connect_facebook
   pick_assets
@@ -50,7 +50,7 @@ model User {
   id          String    @id @default(cuid())
   email       String    @unique
   name        String?
-  step        Step      @default(connect_facebook)
+  step        Step      @default(business)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   lastLoginAt DateTime?
@@ -58,6 +58,7 @@ model User {
   magicLinks      MagicLink[]
   metaConnection  MetaConnection?
   business        Business?
+  identifies      BusinessIdentify[]
   supportRequests SupportRequest[]
   setup           Setup?
 }
@@ -76,48 +77,71 @@ model MagicLink {
 }
 
 model MetaConnection {
-  id             String    @id @default(cuid())
-  userId         String    @unique
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  metaUserId     String
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metaUserId        String
   /// AES-256-GCM encrypted long-lived user token (see src/lib/crypto.ts)
-  accessTokenEnc String
-  tokenExpiresAt DateTime?
-  scopes         String[]
-  adAccountId    String?
-  adAccountName  String?
+  accessTokenEnc    String
+  tokenExpiresAt    DateTime?
+  scopes            String[]
+  adAccountId       String?
+  adAccountName     String?
   /// ISO 4217 code of the chosen ad account; budgets are in this currency
   adAccountCurrency String?
-  pageId         String?
-  pageName       String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  pageId            String?
+  pageName          String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Business {
-  id          String   @id @default(cuid())
-  userId      String   @unique
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name        String
-  phone       String?
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name              String
+  phone             String?
   /// What the owner typed in "How do people find you online?": a link, @handle or phone number
-  presence    String?
+  presence          String?
   /// Free text the owner typed in "What did we miss?"
-  userNotes   String?
+  userNotes         String?
+  /// "What do you do?" as the owner typed it, e.g. "Mexican restaurant"
+  description       String?
+  /// City the owner typed, or the confirmed match's city
+  city              String?
+  /// From the confirmed match, e.g. "Mexican restaurant"
+  category          String?
+  /// The confirmed match's website
+  website           String?
+  /// The confirmed match's logo, or null: the app then shows the first letter on a tile
+  logoUrl           String?
+  /// The confirmed match's profiles and listings: { instagram, facebook, maps_url }
+  socials           Json?
+  /// When the owner said "Yes, that's us". Null: step 2 starts at "Find your business"
+  identifiedAt      DateTime?
   /// Not used: the budget step saves a weekly amount (weeklyBudgetCents)
-  dailyBudgetCents Int?
+  dailyBudgetCents  Int?
   /// The most Thrive spends a week, in the minor unit of `currency` (cents for USD)
   weeklyBudgetCents Int?
   /// ISO 4217, copied from the ad account when the budget is saved
-  currency    String   @default("USD")
-  budgetSavedAt DateTime?
+  currency          String    @default("USD")
+  budgetSavedAt     DateTime?
   /// Idempotency-Key of the PUT /v1/budget that saved it, so a double tap replays instead of failing
-  budgetRequestKey String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  budgetRequestKey  String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  places  Place[]
-  lookups Lookup[]
+  places         Place[]
+  lookups        Lookup[]
+  facts          Fact[]
+  assets         Asset[]
+  metaReads      MetaRead[]
+  pastAds        PastAd[]
+  socialReads    SocialRead[]
+  socialAccounts SocialAccount[]
+  planRuns       PlanRun[]
+  journalEntries JournalEntry[]
+  dataStores     DataStore[]
 }
 
 model Place {
@@ -148,26 +172,26 @@ model Place {
 }
 
 model Lookup {
-  id          String       @id @default(cuid())
-  businessId  String
-  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  status      LookupStatus @default(queued)
-  attempt     Int          @default(1)
-  query       String
+  id         String       @id @default(cuid())
+  businessId String
+  business   Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     LookupStatus @default(queued)
+  attempt    Int          @default(1)
+  query      String
   /// "What did we miss?" text this attempt searched with
-  hint        String?
+  hint       String?
   /// Progress lines for "Looking you up": [{key, label, state}]
-  checks      Json?
+  checks     Json?
   /// Tokens and searches used, for cost tracking
-  usage       Json?
+  usage      Json?
   /// Measured cost of this lookup in millionths of a dollar
-  costMicros  Int?
+  costMicros Int?
   /// The crawl: each clue followed, where it came from and what it found, for debugging
-  crawl       Json?
-  error       String?
-  startedAt   DateTime?
-  finishedAt  DateTime?
-  createdAt   DateTime     @default(now())
+  crawl      Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime     @default(now())
 
   @@index([businessId, createdAt])
 }
@@ -180,11 +204,15 @@ model SupportRequest {
   /// Phone number in E.164 (whatsapp/sms/phone) or an email address
   contact   String
   note      String?
-  /// Why they asked, e.g. no_online_presence
+  /// Why they asked: business_not_found, no_sales_channel, no_online_presence, no_ad_account or no_facebook_page
   reason    String?
+  /// The name they gave on "Let's set this up together"
+  name      String?
   /// Step the user was on when they asked for help
   step      Step
   handledAt DateTime?
+  /// Team member who marked it handled
+  handledBy String?
   createdAt DateTime       @default(now())
 
   @@index([userId])
@@ -216,4 +244,500 @@ model Setup {
   emailedAt      DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
+}
+
+/// Where a fact or asset came from. owner: what the owner told us; crawl: read from their pages (by rules or by
+/// Claude); meta: read from Meta with their token; social: read from their public social profiles; web: found on the
+/// web by the ad-plan data collector, always with the page and a quote.
+enum FactSource {
+  owner
+  crawl
+  meta
+  social
+  web
+}
+
+/// One thing we know about a business, parsed: never the page it came from. Keys are listed in src/lib/facts.ts.
+/// A newer value for the same key and source replaces the old one (replacedAt set); old rows are kept as history.
+model Fact {
+  id           String     @id @default(cuid())
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  /// e.g. offer.main, area.served, tracking.pixel
+  key          String
+  /// A string, or a list of strings for list keys
+  value        Json
+  confidence   Confidence @default(medium)
+  source       FactSource
+  /// The page or Graph object it was read from
+  sourceUrl    String?
+  /// A short quote backing it up, at most 200 characters
+  evidence     String?
+  /// The lookup (crawl) or Meta read that found it
+  lookupId     String?
+  metaReadId   String?
+  socialReadId String?
+  observedAt   DateTime   @default(now())
+  replacedAt   DateTime?
+
+  @@index([businessId, key])
+}
+
+enum AssetKind {
+  photo
+  video
+  logo
+}
+
+/// A photo, video or logo of the business, stored as a link to where it lives online. The file isn't copied.
+model Asset {
+  id           String     @id @default(cuid())
+  businessId   String
+  business     Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  kind         AssetKind
+  url          String
+  /// The page it was found on
+  pageUrl      String?
+  /// Alt text or caption, when there is one
+  description  String?
+  source       FactSource
+  lookupId     String?
+  metaReadId   String?
+  socialReadId String?
+  createdAt    DateTime   @default(now())
+
+  @@unique([businessId, url])
+}
+
+enum MetaReadStatus {
+  queued
+  running
+  done
+  failed
+}
+
+/// One read of the owner's Meta history: every ad account their token reaches, back about 37 months. Read only.
+model MetaRead {
+  id         String         @id @default(cuid())
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     MetaReadStatus @default(queued)
+  /// setup (after setup finished) or team (Read Meta again)
+  trigger    String
+  adAccounts Int?
+  /// Ads that ran as this business, and the month rows saved for them
+  ads        Int?
+  monthRows  Int?
+  /// rate_limit when Meta asked us to slow down and the read stopped early
+  stoppedBy  String?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+/// One ad's results for one month, from any ad account that ran ads as this business. Money in the account
+/// currency's minor unit. Replaced as a whole on each Meta read.
+model PastAd {
+  id              String   @id @default(cuid())
+  businessId      String
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  metaReadId      String
+  adAccountId     String
+  adAccountName   String
+  currency        String
+  campaignId      String
+  campaignName    String
+  adsetId         String
+  adsetName       String
+  adId            String
+  adName          String
+  /// The campaign objective, e.g. OUTCOME_SALES
+  objective       String?
+  /// The ad's status now, e.g. ACTIVE, PAUSED, ARCHIVED
+  status          String?
+  creativeTitle   String?
+  creativeBody    String?
+  creativeLinkUrl String?
+  thumbnailUrl    String?
+  /// First day of the month
+  month           DateTime
+  spendCents      Int
+  impressions     Int
+  clicks          Int
+  sales           Int
+  signUps         Int
+  calls           Int
+  messages        Int
+  createdAt       DateTime @default(now())
+
+  @@unique([businessId, adId, month])
+  @@index([businessId])
+}
+
+/// One read of the business's public social profiles through the scraping service: every account the lookup found,
+/// plus accounts those profiles link to, with their posts. Only parsed facts and links are kept.
+model SocialRead {
+  id         String         @id @default(cuid())
+  businessId String
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     MetaReadStatus @default(queued)
+  /// lookup (after a lookup finished) or team (Read social again)
+  trigger    String
+  accounts   Int?
+  posts      Int?
+  /// Scraping service credits used
+  credits    Int?
+  /// credit_cap when the read stopped at its cap; no_accounts when there was nothing to read
+  stoppedBy  String?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([businessId, createdAt])
+}
+
+/// A social account of the business, as last read. Replaced as a whole on each social read.
+model SocialAccount {
+  id           String   @id @default(cuid())
+  businessId   String
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  socialReadId String
+  /// instagram, facebook, tiktok, youtube, linkedin, pinterest, threads or x
+  network      String
+  handle       String
+  url          String
+  name         String?
+  /// At most 300 characters
+  bio          String?
+  followers    Int?
+  postsCount   Int?
+  postsRead    Int      @default(0)
+  /// places (found by the lookup) or "linked from <network>"
+  foundFrom    String
+  /// read, not_found or failed
+  status       String
+  createdAt    DateTime @default(now())
+
+  @@index([businessId])
+}
+
+enum PlanRunStatus {
+  queued
+  running
+  /// The plans are written and reviewed; the owner has to approve the best one
+  waiting_owner
+  done
+  failed
+}
+
+/// One run of the ad-plan agents for a business: gather facts, write 4 plans, review, rewrite the best 2, approve.
+/// Read only: a run never changes ads or budgets.
+model PlanRun {
+  id            String        @id @default(cuid())
+  businessId    String
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status        PlanRunStatus @default(queued)
+  /// 1 Gather facts, 2 Write plans, 3 Review, 4 Rewrite best 2, 5 Approve
+  step          Int           @default(1)
+  /// team (started from the team dashboard)
+  trigger       String
+  /// Agent ids the coordinator stopped, like planner_local when its plan wasn't in the top 2
+  stoppedAgents String[]      @default([])
+  /// Every plan version with its scores, and which one won: { plans: [...], winner }
+  result        Json?
+  /// Tokens and searches used, per agent
+  usage         Json?
+  /// Measured cost in millionths of a dollar
+  costMicros    Int?
+  error         String?
+  startedAt     DateTime?
+  finishedAt    DateTime?
+  createdAt     DateTime      @default(now())
+
+  messages PlanRunMessage[]
+
+  @@index([businessId, createdAt])
+}
+
+/// A message between agents in a plan run. Every message goes to or from the coordinator.
+model PlanRunMessage {
+  id         String   @id @default(cuid())
+  runId      String
+  run        PlanRun  @relation(fields: [runId], references: [id], onDelete: Cascade)
+  /// The step the run was on when it was sent
+  step       Int
+  /// Agent id: coordinator, data, planner_promo, reviewer_budget, owner...
+  from       String
+  to         String[]
+  text       String
+  /// Name of what it carries, like "Facts sheet", "Plan v1" or "Scores"
+  attachment String?
+  /// What it carries: the plan or the score card
+  data       Json?
+  at         DateTime @default(now())
+
+  @@index([runId, at])
+}
+
+enum JournalKind {
+  first_plan
+  daily
+  weekly
+}
+
+enum JournalStatus {
+  /// Written, waiting for the team
+  draft
+  /// The team approved it; the owner sees it
+  published
+  /// The team kept it from the owner
+  held
+}
+
+enum JournalActionStatus {
+  waiting
+  approved
+  skipped
+  expired
+}
+
+/// One day in the owner's journal. The agents write it; the team approves it before the owner sees it.
+model JournalEntry {
+  id          String        @id @default(cuid())
+  businessId  String
+  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  /// The business's local date the entry is for
+  date        DateTime      @db.Date
+  kind        JournalKind
+  status      JournalStatus @default(draft)
+  title       String
+  summary     String
+  /// What the page draws under the summary, in order. See src/journal/entry.ts
+  blocks      Json
+  /// The agent run that wrote it, if any
+  planRunId   String?
+  /// Team member's email who published or held it
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  /// Why the team held it, for whoever rewrites it
+  holdNote    String?
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  actions JournalAction[]
+
+  @@unique([businessId, date])
+  @@index([businessId, status, date])
+}
+
+/// A "For you" item: something the owner approves or skips.
+model JournalAction {
+  id           String              @id @default(cuid())
+  entryId      String
+  entry        JournalEntry        @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  position     Int
+  /// new_ad, budget_move, pause_ad, replace_photo or other
+  kind         String
+  urgent       Boolean             @default(false)
+  title        String
+  reason       String
+  approveLabel String
+  skipLabel    String?
+  /// A money split or ad card drawn with it
+  preview      Json?
+  /// What Approve changes in Meta. Not shown to the owner.
+  change       Json
+  status       JournalActionStatus @default(waiting)
+  decidedAt    DateTime?
+
+  @@index([entryId, position])
+}
+
+/// One "Find your business" search: what the owner typed and the matches Claude found online.
+model BusinessIdentify {
+  id          String       @id @default(cuid())
+  userId      String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  /// "What do you do?"
+  description String
+  city        String?
+  /// 1 for the first search, 2 for the next. After 2 misses the owner can only ask Thrive for help.
+  attempt     Int          @default(1)
+  status      LookupStatus @default(queued)
+  /// Up to 3 matches: [{ id, name, category, city, website, instagram, facebook, phone, maps_url, logo_url, confidence, evidence }]
+  candidates  Json?
+  /// The match the owner confirmed
+  chosenId    String?
+  /// When the owner said "No, search again" or "None of these"
+  rejectedAt  DateTime?
+  /// Tokens and searches used, for cost tracking
+  usage       Json?
+  costMicros  Int?
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Site recordings: what visitors do on a customer's landing page or website. The team creates a data store for a
+// customer, which gets a public key (ds_...). The customer's site loads @thriveowners/recorder with that key, and the
+// recorder sends sessions, interaction events and rrweb recording chunks to POST /v1/collect/:key.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum DataStoreStatus {
+  active
+  /// Batches are refused with 403 store_paused, and the recorder stops for that page view.
+  paused
+}
+
+/// One customer site (or group of sites) that sends recordings to Thrive.
+model DataStore {
+  id             String          @id @default(cuid())
+  /// Public ID put in the site's code, like ds_8f2k1m9q4x7w. Not a secret: allowedDomains is what limits who can send.
+  key            String          @unique
+  name           String
+  /// The Thrive customer this store belongs to. Null for sites that aren't a customer's, like Thrive's own.
+  businessId     String?
+  business       Business?       @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  /// Hostnames allowed to send, like "tacoloco.com" (also covers www. and other subdomains). Empty: any site.
+  allowedDomains String[]
+  status         DataStoreStatus @default(active)
+  /// Share of new visitor sessions that get a screen recording, 0 to 100. Events are always kept.
+  sampleRate     Int             @default(100)
+  /// The team member who made it
+  createdBy      String
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  sessions SiteSession[]
+
+  @@index([businessId])
+}
+
+enum SiteDevice {
+  desktop
+  tablet
+  mobile
+}
+
+/// One visit: from the first page view until 30 minutes without activity. Counters are kept up to date on every batch.
+model SiteSession {
+  id             String     @id @default(cuid())
+  dataStoreId    String
+  dataStore      DataStore  @relation(fields: [dataStoreId], references: [id], onDelete: Cascade)
+  /// The recorder's own id for the session (random, made in the browser)
+  clientId       String
+  /// Random id kept in the visitor's browser, to tell returning visitors apart. Never an email or name.
+  visitorId      String
+  startedAt      DateTime
+  lastSeenAt     DateTime
+  /// Full URL of the first page, without the hash
+  entryUrl       String
+  referrer       String?
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
+  utmContent     String?
+  utmTerm        String?
+  /// Set when the visit came from an ad click: "meta" (fbclid) or "google" (gclid)
+  adClickSource  String?
+  /// The fbclid or gclid itself, to match the visit to the ad
+  adClickId      String?
+  device         SiteDevice @default(desktop)
+  browser        String?
+  os             String?
+  viewportWidth  Int?
+  viewportHeight Int?
+  /// Browser language, like "en-US"
+  language       String?
+  /// IANA time zone, like "America/Chicago"
+  timezone       String?
+  /// ISO 3166 country from the edge's geo header. The IP address itself is never stored.
+  country        String?
+  pageViews      Int        @default(0)
+  clicks         Int        @default(0)
+  /// Three or more clicks in the same spot within a second: a sign something looked clickable and wasn't
+  rageClicks     Int        @default(0)
+  errors         Int        @default(0)
+  /// Deepest scroll on any page, 0 to 100
+  maxScrollPct   Int        @default(0)
+  /// Custom events the site marked as conversions, like an order or a call tap
+  conversions    Int        @default(0)
+  /// Whether this visit was picked for a screen recording (see DataStore.sampleRate)
+  recorded       Boolean    @default(false)
+  /// Compressed size of all its recording chunks
+  recordingBytes Int        @default(0)
+  createdAt      DateTime   @default(now())
+
+  events SiteEvent[]
+  chunks RecordingChunk[]
+
+  @@unique([dataStoreId, clientId])
+  @@index([dataStoreId, startedAt])
+  @@index([dataStoreId, visitorId])
+}
+
+enum SiteEventType {
+  page_view
+  click
+  rage_click
+  scroll
+  form_submit
+  custom
+  error
+}
+
+/// Something a visitor did, in a shape that can be counted and filtered without replaying the recording.
+model SiteEvent {
+  id         String        @id @default(cuid())
+  sessionId  String
+  session    SiteSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type       SiteEventType
+  at         DateTime
+  /// Path and query of the page it happened on, like "/menu?item=3"
+  path       String
+  /// page_view: the page title. custom: the event name, like "order_click". form_submit: the form's id or name. error: the message.
+  name       String?
+  /// click, rage_click, form_submit: a CSS selector for the element, like "a#order-online"
+  target     String?
+  /// click: the element's visible text, cut to 80 characters. Never read from inputs.
+  text       String?
+  /// click: position in the page, in CSS pixels
+  x          Int?
+  y          Int?
+  /// scroll: depth reached, 0 to 100
+  value      Int?
+  /// custom: whether the site marked it as a conversion
+  conversion Boolean       @default(false)
+  /// custom: small key/value details the site sent; error: the source and line
+  props      Json?
+
+  @@index([sessionId, at])
+  @@index([type, name])
+}
+
+/// A slice of a session's rrweb screen recording, gzipped JSON. Played back in order of seq.
+model RecordingChunk {
+  id         String      @id @default(cuid())
+  sessionId  String
+  session    SiteSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// Order within the session, from 0. A repeated seq (a retried batch) is ignored.
+  seq        Int
+  /// Times of its first and last rrweb event
+  startedAt  DateTime
+  endedAt    DateTime
+  eventCount Int
+  bytes      Int
+  data       Bytes
+
+  @@unique([sessionId, seq])
 }

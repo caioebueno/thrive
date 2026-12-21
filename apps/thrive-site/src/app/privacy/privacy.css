@@ -1,0 +1,45 @@
+/* Privacy policy page. Scoped under .pv so the shared .ph and section rules stay as they are elsewhere. */
+.pv .ph{display:block;text-align:left;padding:72px 0 48px;max-width:46em}
+.pv .ph h1{margin-bottom:20px}
+.pv .ph .sub{margin:0;text-align:left}
+.pv .upd{margin:20px 0 0;font-size:14px;color:var(--mute)}
+.pv .short{background:var(--deep);color:#fff;border-radius:24px;padding:48px;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:48px;margin:0 0 24px}
+.pv .short h2{margin:0 0 12px;font-size:32px;line-height:1.15;color:#fff}
+.pv .short>div>p{margin:0;color:#cfe3d6}
+.pv .sl{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 32px}
+.pv .sl li{display:flex;gap:12px;align-items:flex-start;font-size:16px}
+.pv .sl li span{display:block;font-size:14px;color:#cfe3d6;margin-top:2px}
+.pv .sl .chk{background:rgba(255,255,255,.14);color:#fff;display:flex;align-items:center;justify-content:center;line-height:0}.pv .sl .chk svg{display:block}
+.pv .legal{border-top:1px solid var(--line);padding:72px 0 96px}
+.pv .legal .tabs{top:96px}
+.pv .legal .tabs a{padding:8px 0;min-height:40px;display:flex;align-items:center}
+.pv .doc{max-width:44em}
+.pv .doc section{border:0;padding:0 0 56px;scroll-margin-top:96px}
+.pv .doc h2{font-size:32px;margin:0 0 16px}
+.pv .doc h3{margin:24px 0 8px;font-size:18px;font-weight:600;font-family:Inter,system-ui,sans-serif}
+.pv .doc p{margin:0 0 16px;font-size:17px;line-height:1.6;color:#33332f}
+.pv .doc ul{margin:0 0 16px;padding-left:20px;font-size:17px;line-height:1.6;color:#33332f}
+.pv .doc li{margin:0 0 8px}
+.pv .doc a{color:var(--deep);text-underline-offset:3px}
+.pv .kinds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:8px 0 16px}
+.pv .kind{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px}
+.pv .kind h3{margin:0 0 4px}
+.pv .kind p{font-size:15px;margin:0;line-height:1.55}
+.pv .kind .tag{display:inline-flex;margin:0 0 12px;font-size:13px;font-weight:500;color:var(--deep);background:var(--soft);padding:4px 12px;border-radius:999px}
+.pv .who2{background:#fff;border:1px solid var(--line);border-radius:16px;padding:8px 24px;margin:8px 0 16px}
+.pv .wr{display:grid;grid-template-columns:180px minmax(0,1fr);gap:16px;padding:16px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.5}
+.pv .wr:first-child{border-top:0}
+.pv .wr b{font-weight:600}
+.pv .wr span{color:#3d3d38}
+.pv .never{background:var(--sand);border-radius:16px;padding:24px 32px;margin:8px 0 16px}
+.pv .never p{font-size:16px;margin:0 0 8px;display:flex;gap:12px;align-items:flex-start}
+.pv .never p:last-child{margin:0}
+.pv .never svg{flex:none;margin-top:4px;color:#8a5426}
+.pv .steps{counter-reset:s;list-style:none;padding:0!important;display:flex;flex-direction:column;gap:12px}
+.pv .steps li{counter-increment:s;display:grid;grid-template-columns:32px minmax(0,1fr);gap:12px;align-items:start;margin:0!important}
+.pv .steps li::before{content:counter(s);width:28px;height:28px;border-radius:50%;background:var(--soft);color:var(--deep);display:grid;place-items:center;font-size:14px;font-weight:600}
+.pv .contact{background:#fff;border:1px solid var(--line);border-radius:16px;padding:32px;display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap}
+.pv .contact p{margin:0!important}
+.pv .contact .btn{flex:none}
+@media(max-width:960px){.pv .short{grid-template-columns:minmax(0,1fr);gap:32px}.pv .legal{padding-top:48px}}
+@media(max-width:600px){.pv .ph{padding:48px 0 32px}.pv .short{padding:32px 24px;border-radius:20px}.pv .short h2{font-size:28px}.pv .sl,.pv .kinds{grid-template-columns:minmax(0,1fr)}.pv .doc h2{font-size:28px}.pv .doc p,.pv .doc ul{font-size:16px}.pv .wr{grid-template-columns:minmax(0,1fr);gap:4px}.pv .who2{padding:4px 20px}.pv .never{padding:20px}.pv .contact{padding:24px}.pv .legal{padding:40px 0 64px}}

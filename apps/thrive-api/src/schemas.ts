@@ -17,9 +17,25 @@ export const PickAssetsBody = z.object({
 });
 
 export const BusinessBody = z.object({
-  name: z.string().trim().min(1, "Enter your business name").max(120),
-  presence: z.string().trim().min(3, "Enter a website, @handle or phone number").max(300),
+  /** Left out after "Find your business": the confirmed name is used. */
+  name: z.string().trim().min(1, "Enter your business name").max(120).optional(),
+  /** A link, @handle or phone number, or "How do people buy from you?" in their own words. */
+  presence: z.string().trim().min(3, "Tell us how people buy from you").max(500, "Keep it under 500 characters"),
 });
+
+export const IdentifyBody = z.object({
+  name: z.string().trim().min(1, "Enter your business name.").max(120),
+  description: z.string().trim().min(2, "Tell us what you do, like “nail salon”.").max(120),
+  city: z
+    .string()
+    .trim()
+    .max(80)
+    .optional()
+    .nullable()
+    .transform((v) => v || null),
+});
+
+export const ConfirmIdentifyBody = z.object({ candidate_id: z.string().min(1).max(16) });
 
 export const LookupParams = z.object({ id: z.string().min(1).max(64) });
 
@@ -36,7 +52,11 @@ export const CheckPlacesBody = z.object({
 });
 
 export const SupportRequestBody = z.object({
-  reason: z.enum(["no_online_presence"]),
+  /** no_ad_account and no_facebook_page: "Help me create one" on Connect, and "Get help" on the Missing screens. */
+  reason: z.enum(["no_online_presence", "business_not_found", "no_sales_channel", "no_ad_account", "no_facebook_page"]),
+  /** Required for every reason but no_online_presence: Thrive calls or texts them. */
+  name: z.string().trim().max(120).optional(),
+  phone: z.string().trim().max(40).optional(),
   note: z.string().trim().max(1000).optional(),
 });
 

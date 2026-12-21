@@ -315,7 +315,12 @@
   min-width: 1040px;
 }
 .facts {
-  min-width: 860px;
+  min-width: 960px;
+}
+/* Hosts break at dots and slashes, not mid-word. */
+.facts .pageLink {
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .runs {
   min-width: 720px;
@@ -658,4 +663,308 @@
 /* Marks the companies list, so the phone rule above can swap its table for stacked rows. */
 .listPage {
   display: block;
+}
+
+/* Staging / local: environment pill, Reset data */
+.envPill {
+  margin-right: auto;
+  margin-left: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #fdf1d8;
+  color: #7a5200;
+}
+
+.pageHeadRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dangerOutline,
+.danger {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 22px;
+  font: 500 14px/1 var(--font-sans), system-ui, sans-serif;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.dangerOutline {
+  border: 1px solid var(--error);
+  background: transparent;
+  color: var(--error);
+}
+.dangerOutline:hover {
+  background: #fbeceb;
+}
+.danger {
+  border: 1px solid var(--error);
+  background: var(--error);
+  color: #fff;
+}
+.danger:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.dangerOutline:focus-visible,
+.danger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.doneNote {
+  margin: -16px 0 24px;
+  font-size: 14px;
+  color: var(--green);
+}
+
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
+}
+.dialog::backdrop {
+  background: rgba(28, 28, 28, 0.4);
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+}
+
+.dialogTitle {
+  margin: 0;
+  font-size: 28px;
+  line-height: 36px;
+}
+
+.dialogText {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Company: run buttons, assets, past ads */
+.runButtons {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.runButtonRow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.runButtons .secondary {
+  font-size: 14px;
+}
+.runButtons .secondary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.runNote {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+.summaryLine {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.pastAds {
+  min-width: 900px;
+}
+.adName {
+  display: block;
+  font-weight: 500;
+}
+.adName + .muted {
+  display: block;
+  font-size: 13px;
+}
+.assets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 16px;
+}
+.asset {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.assetThumb {
+  display: block;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--hairline);
+}
+.assetThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.assetThumb:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.assetVideo {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.assetMeta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 720px) {
+  .runButtons {
+    align-items: flex-start;
+  }
+}
+
+/* Top bar links */
+.nav {
+  flex: 1;
+  display: flex;
+  gap: 28px;
+  margin-left: 24px;
+  font-size: 14px;
+}
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-radius: 6px;
+}
+.nav a:hover {
+  color: var(--ink);
+}
+.nav a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.nav a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+@media (max-width: 720px) {
+  .nav {
+    display: none;
+  }
+}
+
+/* Companies list: setup, help and facts cells */
+.table tr.alignTop td {
+  vertical-align: top;
+}
+.sub {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+.clip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.segs {
+  display: flex;
+  gap: 3px;
+  width: 140px;
+}
+.segs > span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: #e4e4df;
+}
+.segs > .segDone {
+  background: var(--green);
+}
+.segs > .segNow {
+  background: var(--ink);
+}
+.setupDone {
+  color: var(--green);
+  font-weight: 500;
+}
+.help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.helpOpen {
+  font-weight: 600;
+  color: #b45309;
+}
+.help .textBtn {
+  min-height: 32px;
+  margin-top: 4px;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.factBar {
+  display: flex;
+  gap: 2px;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
 }

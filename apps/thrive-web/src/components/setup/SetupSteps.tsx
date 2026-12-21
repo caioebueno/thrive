@@ -5,16 +5,16 @@ import { Check } from "../icons";
 import s from "./setup.module.css";
 
 const STEPS = [
+  { title: "Your business", sub: "We find you online" },
   { title: "Connect Facebook", sub: "Where your ads will run" },
-  { title: "Your business", sub: "We look you up online" },
   { title: "Set a budget", sub: "The most you’ll spend a week" },
 ];
 
 /** Which step each setup screen belongs to. */
 const STEP_OF_PATH: Record<string, 1 | 2 | 3 | 4> = {
-  "/setup/connect": 1,
-  "/setup/pick": 1,
-  "/setup/business": 2,
+  "/setup/business": 1,
+  "/setup/connect": 2,
+  "/setup/pick": 2,
   "/setup/budget": 3,
 };
 

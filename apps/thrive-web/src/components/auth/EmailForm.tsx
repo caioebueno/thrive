@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { PRIVACY_URL, TERMS_URL } from "@/lib/site";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, emailProblem, recallEmail, rememberEmail } from "@/lib/api";
+import { trackMeta } from "@/lib/metaPixel";
 import { AlertCircle, Spinner } from "../icons";
 import s from "./auth.module.css";
 
@@ -62,6 +64,8 @@ export function EmailForm({ mode, notice }: { mode: Mode; notice?: string }) {
     const res = await api(c.endpoint, { method: "POST", body: { email: value } });
     if (res.ok) {
       rememberEmail(value);
+      // The event Meta ads optimize for: someone started signing up.
+      if (mode === "signup") trackMeta("Lead");
       router.push(`/check-email?from=${mode}`);
       return; // keep the loading state until the next screen opens
     }
@@ -132,13 +136,13 @@ export function EmailForm({ mode, notice }: { mode: Mode; notice?: string }) {
         {mode === "signup" ? (
           <p className={s.fine}>
             By continuing you agree to the{" "}
-            <Link className={s.link} href="/terms">
+            <a className={s.link} href={TERMS_URL}>
               Terms
-            </Link>{" "}
+            </a>{" "}
             and{" "}
-            <Link className={s.link} href="/privacy">
+            <a className={s.link} href={PRIVACY_URL}>
               Privacy policy
-            </Link>
+            </a>
             .
           </p>
         ) : (

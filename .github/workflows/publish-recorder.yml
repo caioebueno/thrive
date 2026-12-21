@@ -1,0 +1,37 @@
+# Publishes packages/recorder to npm as @thriveowners/recorder when a tag like recorder-v0.2.0 is pushed.
+# The tag's version must match packages/recorder/package.json. Needs the NPM_TOKEN repository secret
+# (an npm "Automation" or granular access token that can publish @thriveowners packages).
+name: Publish @thriveowners/recorder
+
+on:
+  push:
+    tags:
+      - "recorder-v*"
+
+permissions:
+  contents: read
+  id-token: write # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the tag matches the package version
+        run: |
+          want="${GITHUB_REF_NAME#recorder-v}"
+          have="$(node -p "require('./packages/recorder/package.json').version")"
+          if [ "$want" != "$have" ]; then echo "Tag says $want but package.json says $have"; exit 1; fi
+      - run: pnpm --filter @thriveowners/recorder test
+      - run: pnpm --filter @thriveowners/recorder build
+      - run: npm publish --access public --provenance
+        working-directory: packages/recorder
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

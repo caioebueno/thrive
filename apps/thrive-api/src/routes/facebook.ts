@@ -94,7 +94,8 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
     const client = meta().client;
     const token = await tokenFor(userId);
     const { adAccounts, pages } = await loadAssets(client, token, req);
-    const usable = adAccounts.filter((a) => a.accountStatus === 1);
+    const usable = adAccounts.filter((a) => a.accountStatus === 1 && a.canAdvertise);
+    const usablePages = pages.filter((p) => p.canAdvertise);
     const first = usable[0] ?? adAccounts[0];
     return {
       ad_accounts: adAccounts.map((a) => ({
@@ -104,10 +105,12 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
         last_spend_at: a.lastSpendAt?.toISOString() ?? null,
         has_payment_method: a.hasPaymentMethod,
         payment_label: a.paymentLabel,
-        can_advertise: a.accountStatus === 1,
+        can_advertise: a.accountStatus === 1 && a.canAdvertise,
+        /** Turned on, but the person's role only lets them look. Shown greyed out with "Read-only". */
+        read_only: !a.canAdvertise,
       })),
-      pages: pages.map((p) => ({ id: p.id, name: p.name, followers: p.followers })),
-      missing: missingFor(usable, pages),
+      pages: pages.map((p) => ({ id: p.id, name: p.name, followers: p.followers, can_advertise: p.canAdvertise })),
+      missing: missingFor(usable, usablePages),
       create_links: {
         page: "https://www.facebook.com/pages/create",
         ad_account: "https://business.facebook.com/settings/ad-accounts",
@@ -136,6 +139,9 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
       throw new ApiError(422, "invalid_selection", "We couldn’t find that account or page any more. Check again.");
     }
     const missing: Missing[] = [];
+    if (!account.canAdvertise || !page.canAdvertise) {
+      throw new ApiError(422, "read_only", "Your Facebook role there only lets you look. Pick another, or ask its admin for Advertiser access.");
+    }
     if (account.accountStatus !== 1) missing.push("ad_account");
     else if (!account.hasPaymentMethod) missing.push("payment_method");
     if (missing.length) {
@@ -149,8 +155,8 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
       pageId: page.id,
       pageName: page.name,
     });
-    await store.setStep(userId, "business");
-    return { step: "business" };
+    await store.setStep(userId, "budget");
+    return { step: "budget" };
   });
 
   // Disconnect, from Settings later. Revoking in Facebook is best effort; the stored token is always removed.
@@ -166,7 +172,7 @@ export const facebookRoutes: FastifyPluginAsync = async (app) => {
     }
     await store.deleteConnection(userId);
     const step = await store.getStep(userId);
-    if (step === "pick_assets" || step === "business" || step === "budget") await store.setStep(userId, "connect_facebook");
+    if (step === "pick_assets" || step === "budget") await store.setStep(userId, "connect_facebook");
     // TODO: pause Thrive's ads once ads exist (setting_up / ready).
     return reply.status(204).send();
   });

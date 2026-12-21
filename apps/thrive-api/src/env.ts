@@ -19,8 +19,8 @@ const EnvSchema = z.object({
   META_CONFIG_ID: optionalKey,
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default("v21.0"),
   RESEND_API_KEY: optionalKey,
-  /** Sender for sign-in emails. onboarding@resend.dev only delivers to the Resend account owner until a domain is verified. */
-  EMAIL_FROM: z.string().min(3).default("Thrive <onboarding@resend.dev>"),
+  /** Sender for sign-in emails. Uses thriveowners.com, which is verified in Resend. */
+  EMAIL_FROM: z.string().min(3).default("Thrive <hello@thriveowners.com>"),
   ANTHROPIC_API_KEY: optionalKey,
   /** Most a lookup may spend on Claude and web search, in dollars; a follow-up search round that would go past it is skipped. */
   /**
@@ -30,12 +30,23 @@ const EnvSchema = z.object({
   SETUP_CREATE_PAUSED_CAMPAIGN: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
   /** Where the thrive-team app is served; team sign-in links and redirects go here. */
   TEAM_WEB_URL: z.string().url().default("http://localhost:3002"),
-  /** Comma-separated emails of Thrive staff allowed into /team. Empty: nobody can sign in there. */
-  TEAM_EMAILS: z
-    .string()
-    .default("")
-    .transform((v) => v.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)),
+  /**
+   * Which deployment this is. Only "staging" and "local" let the team admin wipe the database from thrive-team
+   * (Reset data). Defaults to "production", so a deployment that doesn't set it can never be wiped.
+   */
+  DEPLOY_ENV: z.enum(["local", "staging", "production"]).default("production"),
+  /** The one Thrive staff email that may sign in to thrive-team, as admin. Unset: nobody can. See lib/access.ts. */
+  TEAM_ADMIN_EMAIL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().toLowerCase().email().optional(),
+  ),
   LOOKUP_COST_CAP_USD: z.coerce.number().positive().max(10).default(0.6),
+  /** ScrapeCreators key for reading public social profiles. Unset: social reads fail with scraper_not_configured. */
+  SCRAPECREATORS_API_KEY: optionalKey,
+  /** Most ScrapeCreators credits one social read may use (one credit per request; about $1–2 per 1,000). */
+  SOCIAL_READ_CREDIT_CAP: z.coerce.number().int().positive().max(10000).default(1500),
+  /** Most one ad-plan agent run may spend on models and web searches, in dollars. */
+  PLAN_RUN_COST_CAP_USD: z.coerce.number().positive().max(50).default(10),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

@@ -9,6 +9,7 @@ import {
   mentionsBusiness,
   placeKey,
   siteLabel,
+  socialCandidate,
   socialProfile,
   type Candidate,
 } from "../lib/channels.js";
@@ -16,6 +17,9 @@ import type { BusinessStore, Check, LookupRecord } from "../lib/businessStore.js
 import { addUsage, costMicros, type PlaceSearcher, type SearchUsage } from "../lib/placeSearch.js";
 import { normalizePresence, parsePhone } from "../lib/presence.js";
 import type { FetchedPage, PageFetcher } from "../lib/safeFetch.js";
+import type { GatherStore } from "../lib/gather.js";
+import { crawlFacts, estimateReadMicros, type FactReader } from "../lib/factReader.js";
+import type { FactInput } from "../lib/facts.js";
 import { absorbPage, clueKey, DEFAULT_LIMITS, newCrawl, readLinks, searchClues, seed, type Clue, type CrawlLimits } from "../lib/crawl.js";
 
 // Finds where a business sells, in two passes:
@@ -43,7 +47,16 @@ export interface LookupDeps {
   log?: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   /** Crawl limits; DEFAULT_LIMITS when not set. */
   limits?: CrawlLimits;
+  /** Where facts and assets go. Not set: the lookup only finds places. */
+  gather?: GatherStore;
+  /** Claude reading their own pages for facts. null: only facts the crawl proves by itself. */
+  reader?: FactReader | null;
+  /** Called once a lookup has saved its places and facts, e.g. to read the social accounts it found. */
+  afterLookup?: (businessId: string) => Promise<void>;
 }
+
+/** Time the facts step may take after the places are shown. */
+const FACTS_TIME_MS = 60_000;
 
 /**
  * Searches in each follow-up round, and its likely cost as a share of the first round's. Follow-up rounds
@@ -105,6 +118,15 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
     } else if (presence.type === "handle") {
       seed(state, "handle", presence.handle);
     }
+    // The business confirmed on "Find your business": its website is read, and its profiles count as theirs.
+    if (business.website && presence.type !== "url") {
+      await set("website", "running");
+      seed(state, "url", business.website);
+    }
+    for (const url of [business.socials?.instagram, business.socials?.facebook]) {
+      const profile = url ? socialCandidate(url, "input", "high") : null;
+      if (profile) state.places.push(profile);
+    }
     // The first search round gets the typed value itself, so it isn't searched again as a clue.
     state.frontier.take(["handle", "phone"], 2);
 
@@ -140,7 +162,7 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
           {
             name: business.name,
             presence: presenceText(presence),
-            website: state.places.find((p) => p.kind === "website")?.url,
+            website: state.places.find((p) => p.kind === "website")?.url ?? business.website ?? undefined,
             known: [
               ...existing.map((p) => ({ kind: p.kind, name: p.name, url: p.url ?? undefined, phone: p.phone ?? undefined })),
               ...dedupe(state.places).filter((c) => !existingKeys.has(placeKey(c))),
@@ -211,6 +233,20 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
       { lookupId, attempt: lookup.attempt, found: fresh.length, total, usage, cost_usd: cost / 1e6, pages: state.pagesRead, stopped_by: state.stoppedBy },
       "lookup finished",
     );
+
+    // Facts and assets, after the owner already sees their places. Within the same cost cap.
+    if (deps.gather) {
+      const step = await gatherFacts(deps, state, business, lookupId, usage, limits.costCapMicros);
+      usage = step.usage;
+      await store.updateLookup(lookupId, {
+        usage,
+        costMicros: usage ? costMicros(usage) : 0,
+        crawl: { ...graph(), facts: step.facts, assets: step.assets, facts_skipped: step.skipped },
+      });
+    }
+    if (deps.afterLookup && total > 0) {
+      await deps.afterLookup(business.id).catch((err) => log?.warn({ err, lookupId }, "lookup: follow-up didn’t start"));
+    }
   } catch (err) {
     log?.error({ err, lookupId }, "lookup failed");
     await store.updateLookup(lookupId, {
@@ -222,6 +258,50 @@ export async function runLookup(deps: LookupDeps, lookupId: string): Promise<voi
       finishedAt: new Date(),
     });
   }
+}
+
+/**
+ * Saves what the crawl learned: facts it proved itself, facts Claude reads from their own pages (if it fits in
+ * what's left of the cost cap), and the photos, videos and logos seen there. Never fails the lookup.
+ */
+export async function gatherFacts(
+  deps: LookupDeps,
+  state: ReturnType<typeof newCrawl>,
+  business: { id: string; name: string },
+  lookupId: string,
+  usage: SearchUsage | null,
+  capMicros: number,
+): Promise<{ usage: SearchUsage | null; facts: number; assets: number; skipped: string | null }> {
+  let skipped: string | null = null;
+  let facts = 0;
+  let assets = 0;
+  try {
+    const found = new Map<string, FactInput>(crawlFacts(state).map((f) => [f.key, f]));
+    if (!deps.reader) skipped = "no_reader";
+    else if (!state.ownPages.length) skipped = "no_own_pages";
+    else {
+      const input = { name: business.name, pages: state.ownPages };
+      const spent = usage ? costMicros(usage) : 0;
+      if (spent + estimateReadMicros(input) > capMicros) skipped = "cost";
+      else {
+        const read = await deps.reader.read(input, { timeoutMs: FACTS_TIME_MS });
+        usage = addUsage(usage, read.usage);
+        for (const f of read.facts) {
+          const had = found.get(f.key);
+          // Lists the crawl proved keep their items, plus Claude's; single values: Claude's, which come with a quote.
+          if (had && Array.isArray(had.value) && Array.isArray(f.value)) {
+            found.set(f.key, { ...f, value: [...new Set([...had.value, ...f.value])].slice(0, 12), confidence: "high" });
+          } else found.set(f.key, f);
+        }
+      }
+    }
+    facts = await deps.gather!.saveFacts(business.id, "crawl", { lookupId }, [...found.values()]);
+    assets = await deps.gather!.addAssets(business.id, "crawl", { lookupId }, state.assets);
+  } catch (err) {
+    deps.log?.warn({ err, lookupId }, "lookup: facts step failed");
+    skipped = "error";
+  }
+  return { usage, facts, assets, skipped };
 }
 
 function presenceText(p: ReturnType<typeof normalizePresence>): string {
