@@ -8,3 +8,6 @@ allowBuilds:
   prisma: true
   esbuild: true
   msgpackr-extract: true
+
+minimumReleaseAgeExclude:
+  - "@thriveowners/recorder@0.1.0"
