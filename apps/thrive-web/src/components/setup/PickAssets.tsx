@@ -66,6 +66,10 @@ export function PickAssets() {
   // Back to Connect Facebook, on every Pick and Missing screen.
   const back = useStepBack(me ?? FALLBACK_ME, (message) => setLoadError({ code: "back_failed", message }));
   const backEl = back.goBack ? <BackButton onClick={back.goBack} disabled={back.busy || checking} /> : null;
+  // The account and Page list, opened with Back from a Missing screen even while something is missing.
+  const [list, setList] = useState(false);
+  // An account they picked that has no card yet: "Add a card" is for that one, and Back returns to the list with it picked.
+  const [cardFor, setCardFor] = useState<{ accountId: string; pageId: string } | null>(null);
 
   const load = useCallback(
     async (refresh: boolean) => {
@@ -156,9 +160,53 @@ export function PickAssets() {
 
   const askHelp = (reason: HelpReason) => setHelp({ reason, sent: helpAsked(me.user.id, reason) });
 
+  // Back on a Missing screen opens the list when there is something to pick from; otherwise it goes to Connect.
+  const canList = assets.ad_accounts.some((x) => x.can_advertise) && assets.pages.some((p) => p.can_advertise);
+  const toList = (
+    <BackButton
+      onClick={() => {
+        setList(true);
+        setStillMissing(false);
+      }}
+      disabled={checking}
+    />
+  );
+
+  const cardAccount = cardFor ? assets.ad_accounts.find((x) => x.id === cardFor.accountId) : undefined;
+  if (cardFor && cardAccount && !cardAccount.has_payment_method && !list) {
+    return (
+      <MissingView
+        assets={{ ...assets, missing: ["payment_method"] }}
+        account={cardAccount}
+        page={assets.pages.find((p) => p.id === cardFor.pageId)}
+        checking={checking}
+        stillMissing={stillMissing}
+        onCheck={checkAgain}
+        back={toList}
+        onHelp={() => askHelp("no_ad_account")}
+      />
+    );
+  }
+
+  if (list || (cardFor && !assets.missing.length)) {
+    return (
+      <PickView
+        assets={assets}
+        me={me}
+        back={backEl}
+        initial={cardFor}
+        onNeedsCard={(sel) => {
+          setCardFor(sel);
+          setList(false);
+          setStillMissing(false);
+        }}
+      />
+    );
+  }
+
   // Ad accounts are there, but every one is read-only.
   if (assets.missing.join(",") === "ad_account" && assets.ad_accounts.some((x) => x.read_only)) {
-    return <ReadOnlyView assets={assets} back={backEl} onHelp={() => askHelp("no_ad_account")} />;
+    return <ReadOnlyView assets={assets} back={canList ? toList : backEl} onHelp={() => askHelp("no_ad_account")} />;
   }
 
   if (assets.missing.length) {
@@ -168,20 +216,45 @@ export function PickAssets() {
         checking={checking}
         stillMissing={stillMissing}
         onCheck={checkAgain}
-        back={backEl}
+        back={canList ? toList : backEl}
         onHelp={() => askHelp(assets.missing.includes("page") ? "no_facebook_page" : "no_ad_account")}
       />
     );
   }
 
-  return <PickView assets={assets} me={me} back={backEl} />;
+  return (
+    <PickView
+      assets={assets}
+      me={me}
+      back={backEl}
+      initial={null}
+      onNeedsCard={(sel) => {
+        setCardFor(sel);
+        setStillMissing(false);
+      }}
+    />
+  );
 }
 
-function PickView({ assets, me, back }: { assets: Assets; me: Me; back: ReactNode }) {
+function PickView({
+  assets,
+  me,
+  back,
+  initial,
+  onNeedsCard,
+}: {
+  assets: Assets;
+  me: Me;
+  back: ReactNode;
+  /** What they had picked before "Add a card", when they come back with Back. */
+  initial: { accountId: string; pageId: string } | null;
+  /** They picked an account without a card: open "Add a card" for it. */
+  onNeedsCard: (sel: { accountId: string; pageId: string }) => void;
+}) {
   const router = useRouter();
   // Nothing is picked for them: they choose both.
-  const [accountId, setAccountId] = useState("");
-  const [pageId, setPageId] = useState("");
+  const [accountId, setAccountId] = useState(initial?.accountId ?? "");
+  const [pageId, setPageId] = useState(initial?.pageId ?? "");
   const many = assets.ad_accounts.length + assets.pages.length > 4;
   const readOnly = assets.ad_accounts.some((x) => x.read_only) || assets.pages.some((p) => !p.can_advertise);
   const [busy, setBusy] = useState<"save" | "reconnect" | null>(null);
@@ -203,7 +276,8 @@ function PickView({ assets, me, back }: { assets: Assets; me: Me; back: ReactNod
     }
     setBusy(null);
     if (res.error.code === "wrong_step") router.replace(STEP_PATH[me.onboarding.step]);
-    else if (res.error.code === "missing") setError("This ad account doesn’t have a card yet. Pick another, or add a card in Facebook.");
+    else if (res.error.code === "missing" && assets.ad_accounts.find((x) => x.id === accountId)?.can_advertise) onNeedsCard({ accountId, pageId });
+    else if (res.error.code === "missing") setError("This ad account can’t run ads right now. Pick another, or check it in Facebook.");
     else setError(res.error.message);
   };
 
@@ -375,6 +449,8 @@ function MissingView({
   onCheck,
   onHelp,
   back,
+  account: chosen,
+  page: chosenPage,
 }: {
   assets: Assets;
   checking: boolean;
@@ -382,11 +458,18 @@ function MissingView({
   onCheck: () => void;
   onHelp: () => void;
   back: ReactNode;
+  /** The account and Page they picked, when "Add a card" is for an account they chose on the list. */
+  account?: AdAccount;
+  page?: Page;
 }) {
   const miss = new Set(assets.missing);
   const copy = COPY[assets.missing.join(",")] ?? COPY["page,ad_account"]!;
-  const account = assets.ad_accounts.find((x) => x.can_advertise && x.has_payment_method) ?? assets.ad_accounts.find((x) => x.can_advertise);
-  const page = assets.pages[0];
+  const account =
+    chosen ?? assets.ad_accounts.find((x) => x.can_advertise && x.has_payment_method) ?? assets.ad_accounts.find((x) => x.can_advertise);
+  const page = chosenPage ?? assets.pages.find((p) => p.can_advertise) ?? assets.pages[0];
+  const cardLink = account
+    ? `https://business.facebook.com/billing_hub/payment_settings/?asset_id=${account.id.replace(/^act_/, "")}`
+    : assets.create_links.payment_method;
 
   return (
     <>
@@ -417,7 +500,7 @@ function MissingView({
                   ? "Meta charges this card for ads, not Thrive."
                   : (account?.payment_label ?? "Added")
             }
-            action={miss.has("payment_method") && !miss.has("ad_account") ? { label: "Add card", href: assets.create_links.payment_method } : undefined}
+            action={miss.has("payment_method") && !miss.has("ad_account") ? { label: "Add card", href: cardLink } : undefined}
           />
         </ul>
         <button type="button" className={a.primary} onClick={onCheck} aria-busy={checking}>
