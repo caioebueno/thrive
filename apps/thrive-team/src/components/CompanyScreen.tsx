@@ -4,16 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import { dateTime, money, plural, shortDate, STEP, usd } from "@/lib/format";
+import { ago, dateTime, HELP_REASON, money, plural, reachBy, shortDate, STEP, usd } from "@/lib/format";
 import { STEPS } from "@/lib/planRun";
 import type { PlanRun } from "@/lib/types";
-import type { Asset, CompanyDetail, Fact, FactValue, PastAd, Place, ProfileEntry, Run, SocialAccount } from "@/lib/types";
+import type { Asset, CompanyDetail, Fact, FactValue, HelpRequest, PastAd, Place, ProfileEntry, Run, SocialAccount } from "@/lib/types";
 import { useTeam } from "@/lib/useTeam";
 import { AlertCircle, ChevronLeft, ExternalLink, Inbox, Spinner } from "./icons";
 import { TopBar } from "./TopBar";
 import s from "./team.module.css";
 
 const SECTIONS = [
+  { id: "help", label: "Help" },
   { id: "profile", label: "Profile" },
   { id: "facts", label: "Facts" },
   { id: "places", label: "Places" },
@@ -80,6 +81,7 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
     `Joined ${dateTime(c.signed_up_at).split(",")[0]}`,
     c.step === "ready" ? "Setup done" : `In setup: ${STEP[c.step] ?? c.step}`,
     c.facebook?.ad_account ? `Ad account: ${c.facebook.ad_account}` : null,
+    c.facebook?.page ? `Page: ${c.facebook.page}` : null,
     c.budget ? `${money(c.budget.weekly_amount_cents, c.budget.currency)} a week` : null,
   ].filter((x): x is string => Boolean(x));
 
@@ -108,6 +110,7 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
         ))}
       </nav>
 
+      <HelpRequests c={c} admin={admin} onChanged={onStarted} />
       <Profile profile={c.profile} />
       <Facts facts={c.facts} />
       <Places places={c.places} />
@@ -117,6 +120,84 @@ function Company({ c, admin, busy, onStarted }: { c: CompanyDetail; admin: boole
       <Runs runs={c.runs} />
       <AgentRuns c={c} admin={admin} />
     </>
+  );
+}
+
+/** Every time the owner asked us for help during setup, and who handled it. */
+function HelpRequests({ c, admin, onChanged }: { c: CompanyDetail; admin: boolean; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const markHandled = async (h: HelpRequest) => {
+    setBusy(h.id);
+    setErr(null);
+    const res = await api(`/v1/team/companies/${encodeURIComponent(c.user_id)}/help/${encodeURIComponent(h.id)}/handled`, { method: "POST" });
+    if (res.ok) await onChanged();
+    else setErr(res.error.message);
+    setBusy(null);
+  };
+  const list = c.help_requests ?? [];
+  return (
+    <Section id="help" title="Help" lead="Every time they asked us to set something up with them, newest first.">
+      {list.length === 0 ? (
+        <Empty>They haven’t asked for help.</Empty>
+      ) : (
+        <div className={s.scroll}>
+          <table className={`${s.table} ${s.runs}`}>
+            <thead>
+              <tr>
+                <th scope="col">Asked</th>
+                <th scope="col">Why</th>
+                <th scope="col">Reach them</th>
+                <th scope="col">Stuck on</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((h) => (
+                <tr key={h.id} className={s.alignTop}>
+                  <td>
+                    {dateTime(h.created_at)}
+                    <span className={s.sub}>{ago(h.created_at)}</span>
+                  </td>
+                  <td>
+                    {HELP_REASON[h.reason ?? ""] ?? h.reason ?? "—"}
+                    {h.note && <span className={s.sub}>“{h.note}”</span>}
+                  </td>
+                  <td>
+                    {h.name ?? "—"}
+                    <span className={s.sub}>{reachBy(h.channel, h.contact)}</span>
+                  </td>
+                  <td>{STEP[h.step] ?? h.step}</td>
+                  <td>
+                    {h.handled_at ? (
+                      <span className={s.muted}>
+                        Handled {shortDate(h.handled_at)}
+                        {h.handled_by && <span className={s.sub}>by {h.handled_by}</span>}
+                      </span>
+                    ) : (
+                      <span className={s.help}>
+                        <span className={s.helpOpen}>Waiting on us</span>
+                        {admin && (
+                          <button type="button" className={s.textBtn} disabled={busy !== null} onClick={() => void markHandled(h)}>
+                            {busy === h.id && <Spinner />}
+                            Mark handled
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {err && (
+        <p className={s.error} role="alert">
+          <AlertCircle /> {err}
+        </p>
+      )}
+    </Section>
   );
 }
 

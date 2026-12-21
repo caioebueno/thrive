@@ -14,7 +14,7 @@ import { EntryInput } from "../journal/entry.js";
 import { openFirstDay } from "../jobs/setup.worker.js";
 import { teamEntryJson } from "../journal/json.js";
 import type { JournalEntryRecord } from "../journal/store.js";
-import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort } from "../lib/team.js";
+import { clearTeamSession, requireTeam, setTeamSession, TEAM_LINK_PREFIX, type CompanyDetail, type CompanyFilter, type CompanyRow, type CompanySort, type HelpRequestRow } from "../lib/team.js";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MIN_GAP_MS = 60 * 1000;
@@ -26,8 +26,8 @@ const ReviewQuery = z.object({ status: z.enum(["draft", "held"]).default("draft"
 const HoldBody = z.object({ note: z.string().trim().max(500).optional() });
 const CompaniesQuery = z.object({
   q: z.string().trim().max(120).optional(),
-  sort: z.enum(["newest", "name", "active"]).default("newest"),
-  filter: z.enum(["all", "done", "setup"]).default("all"),
+  sort: z.enum(["attention", "newest", "name", "active"]).default("attention"),
+  filter: z.enum(["all", "done", "setup", "help"]).default("all"),
   page: z.coerce.number().int().min(1).max(1000).default(1),
 });
 
@@ -155,7 +155,7 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
     return {
       page,
       has_more: rows.length > PAGE_SIZE,
-      counts: { all: counts.all, done: counts.done, setup: counts.all - counts.done },
+      counts: { all: counts.all, done: counts.done, setup: counts.all - counts.done, help: counts.help },
       companies: rows.slice(0, PAGE_SIZE).map(rowJson),
     };
   });
@@ -183,6 +183,17 @@ export const teamRoutes: FastifyPluginAsync = async (app) => {
         ])
       : [[], [], [], [], [], []];
     return detailJson(c, { facts, assets, pastAds, reads, socialReads, socialAccounts });
+  });
+
+  /** Marks a help request handled, once someone on the team has talked to the owner. Admin only. */
+  app.post("/team/companies/:id/help/:requestId/handled", async (req) => {
+    const { email } = requireTeam(req, roster(), ADMIN);
+    const c = await company(req);
+    const requestId = (req.params as { requestId: string }).requestId;
+    const r = typeof requestId === "string" && requestId.length <= 64 ? await app.deps.team.markHelpHandled(c.userId, requestId, email, now()) : null;
+    if (!r) throw new ApiError(404, "not_found", "We couldn't find that help request.");
+    req.log.info({ team: email, action: "help.handled", userId: c.userId, supportRequestId: r.id }, "team marked help handled");
+    return { help: helpJson(r) };
   });
 
   /** Crawl again: a new lookup of the business, with the owner's daily limit. Admin only. */
@@ -340,6 +351,25 @@ function rowJson(r: CompanyRow) {
     budget: r.weeklyBudgetCents != null ? { weekly_amount_cents: r.weeklyBudgetCents, currency: r.currency ?? "USD" } : null,
     places_kept: r.placesKept,
     last_lookup: r.lastLookupAt ? { at: r.lastLookupAt.toISOString(), status: r.lastLookupStatus } : null,
+    last_active_at: r.lastActiveAt.toISOString(),
+    help: r.help ? helpJson(r.help) : null,
+    open_help: r.openHelp,
+    fact_counts: r.facts,
+  };
+}
+
+function helpJson(h: HelpRequestRow) {
+  return {
+    id: h.id,
+    reason: h.reason,
+    name: h.name,
+    channel: h.channel,
+    contact: h.contact,
+    note: h.note,
+    step: h.step,
+    created_at: h.createdAt.toISOString(),
+    handled_at: iso(h.handledAt),
+    handled_by: h.handledBy,
   };
 }
 
@@ -399,6 +429,8 @@ function detailJson(c: CompanyDetail, g: Gathered) {
         presence: c.presence,
         phone: c.phone,
         userNotes: c.userNotes,
+        description: c.description,
+        city: c.city,
         weeklyBudget:
           c.weeklyBudgetCents != null
             ? `${new Intl.NumberFormat("en-US", { style: "currency", currency: c.currency ?? "USD" }).format(c.weeklyBudgetCents / 100)} a week`
@@ -463,6 +495,9 @@ function detailJson(c: CompanyDetail, g: Gathered) {
     phone: c.phone,
     presence: c.presence,
     owner_notes: c.userNotes,
+    description: c.description,
+    city: c.city,
+    help_requests: c.helpRequests.map(helpJson),
     places: c.places,
     profile: buildProfile(facts).map((p) => ({
       key: p.key,

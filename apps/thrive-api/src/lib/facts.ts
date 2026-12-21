@@ -17,14 +17,14 @@ export interface FactDef {
 
 export const FACT_KEYS: FactDef[] = [
   { key: "business.name", about: "The name customers know the business by", from: ["owner", "crawl"] },
-  { key: "business.category", about: "What kind of business it is, in a few words (e.g. bakery, dental clinic, online clothing shop)", from: ["crawl", "meta", "social"] },
+  { key: "business.category", about: "What kind of business it is, in a few words (e.g. bakery, dental clinic, online clothing shop)", from: ["owner", "crawl", "meta", "social"] },
   { key: "business.description", about: "One or two sentences on what the business does, in its own words", from: ["crawl", "social"] },
   { key: "business.found_online", about: "Where the owner said people find them online", from: ["owner"] },
   { key: "offer.main", about: "The main products or services it sells", list: true, from: ["crawl"] },
   { key: "offer.prices", about: "Prices shown, as 'item: price' (e.g. 'Classic box: $29')", list: true, from: ["crawl"] },
   { key: "offer.promotions", about: "Current offers, discounts or free delivery thresholds", list: true, from: ["crawl"] },
   { key: "audience", about: "Who the customers are, as the business describes them", from: ["crawl"] },
-  { key: "area.served", about: "Where it serves or delivers (city, radius, regions, nationwide, online only)", from: ["crawl"] },
+  { key: "area.served", about: "Where it serves or delivers (city, radius, regions, nationwide, online only)", from: ["owner", "crawl"] },
   { key: "area.locations", about: "Street addresses of its shops or offices", list: true, from: ["crawl"] },
   { key: "hours", about: "Opening or service hours", from: ["crawl"] },
   { key: "contact.phone", about: "Phone numbers customers can call", list: true, from: ["owner", "crawl"] },
@@ -147,11 +147,16 @@ export function ownerFacts(b: {
   presence: string | null;
   phone: string | null;
   userNotes: string | null;
+  /** "What do you do?" and the city from Find your business. */
+  description?: string | null;
+  city?: string | null;
   weeklyBudget: string | null;
   updatedAt: Date;
 }): FactRecord[] {
   const rows: [string, string | null][] = [
     ["business.name", b.name],
+    ["business.category", b.description ?? null],
+    ["area.served", b.city ?? null],
     ["business.found_online", b.presence],
     ["contact.phone", b.phone],
     ["budget.weekly", b.weeklyBudget],

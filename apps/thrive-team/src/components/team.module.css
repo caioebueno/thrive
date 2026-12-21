@@ -898,3 +898,73 @@
     display: none;
   }
 }
+
+/* Companies list: setup, help and facts cells */
+.table tr.alignTop td {
+  vertical-align: top;
+}
+.sub {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--ink-muted);
+}
+.clip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.segs {
+  display: flex;
+  gap: 3px;
+  width: 140px;
+}
+.segs > span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: #e4e4df;
+}
+.segs > .segDone {
+  background: var(--green);
+}
+.segs > .segNow {
+  background: var(--ink);
+}
+.setupDone {
+  color: var(--green);
+  font-weight: 500;
+}
+.help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.helpOpen {
+  font-weight: 600;
+  color: #b45309;
+}
+.help .textBtn {
+  min-height: 32px;
+  margin-top: 4px;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.factBar {
+  display: flex;
+  gap: 2px;
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+}
