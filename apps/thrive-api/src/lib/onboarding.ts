@@ -30,15 +30,15 @@ export function advance(current: Step): Step {
   return next ?? current;
 }
 
-/** Previous screen for Back: Connect goes back to Your business, Budget to Pick. Never out of setting_up/ready. */
+/** Previous screen for Back: Connect goes back to Your business, Pick to Connect, Budget to Pick. Never out of setting_up/ready. */
 export function back(current: Step): Step {
   if (current === "setting_up" || current === "ready") return current;
   return STEPS[Math.max(0, stepIndex(current) - 1)] ?? current;
 }
 
-/** Back is offered on Connect Facebook (to Your business) and on Budget (to Pick). */
+/** Back is offered on Connect Facebook (to Your business), Pick (to Connect) and Budget (to Pick). */
 export function canGoBack(step: Step): boolean {
-  return step === "connect_facebook" || step === "budget";
+  return step === "connect_facebook" || step === "pick_assets" || step === "budget";
 }
 
 /** thrive-web route that each onboarding step opens. */

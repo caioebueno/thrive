@@ -28,7 +28,7 @@ let cachedMe: Me | null = null;
 
 /** Call after the server moved the step (Continue, Back), before navigating. */
 export function rememberStep(step: Step): void {
-  if (cachedMe) cachedMe = { ...cachedMe, onboarding: { step, can_go_back: step === "connect_facebook" || step === "budget" } };
+  if (cachedMe) cachedMe = { ...cachedMe, onboarding: { step, can_go_back: step === "connect_facebook" || step === "pick_assets" || step === "budget" } };
 }
 
 /**

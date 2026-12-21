@@ -95,6 +95,7 @@ export function ConnectFacebook({ reason }: { reason?: ConnectReason }) {
   if (failed) {
     return (
       <>
+        {back.goBack && <BackButton onClick={back.goBack} disabled={busy || back.busy} />}
         <h1 className={`serif ${a.title}`}>We couldn’t connect</h1>
         <p className={a.lead}>{failed.lead}</p>
         <div className={a.fields}>

@@ -411,6 +411,11 @@ describe("POST /v1/support/requests", () => {
 });
 
 describe("POST /v1/setup/back", () => {
+  it("goes from Pick back to Connect Facebook", async () => {
+    t.mem.setStep(userId, "pick_assets");
+    expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "connect_facebook" });
+  });
+
   it("goes from Connect Facebook back to Your business, and not further", async () => {
     t.mem.setStep(userId, "connect_facebook");
     expect((await req("POST", "/v1/setup/back")).json()).toEqual({ step: "business" });
