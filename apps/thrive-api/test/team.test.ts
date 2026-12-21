@@ -127,9 +127,65 @@ describe("company counts and filters", () => {
     t.mem.setStep(user.id, "ready");
     const cookie = await teamCookie();
     const all = (await t.app.inject({ method: "GET", url: "/v1/team/companies", headers: { cookie } })).json();
-    expect(all.counts).toEqual({ all: 2, done: 1, setup: 1 });
+    expect(all.counts).toEqual({ all: 2, done: 1, setup: 1, help: 0 });
     const done = (await t.app.inject({ method: "GET", url: "/v1/team/companies?filter=done", headers: { cookie } })).json();
     expect(done.companies.map((c: { name: string }) => c.name)).toEqual(["Thrive Kitchen"]);
+  });
+});
+
+describe("help requests", () => {
+  async function ask(cookie: string, reason = "no_ad_account") {
+    const res = await t.app.inject({
+      method: "POST",
+      url: "/v1/support/requests",
+      headers: { cookie },
+      payload: { reason, name: "Mario Pérez", phone: "(407) 555-0132" },
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json().id as string;
+  }
+
+  it("lists owners waiting on us first, with their request, and filters and counts them", async () => {
+    const asker = await owner("a@tako.com", "Tako Cheena");
+    await owner("b@bakery.com", "Corner Bakery");
+    await ask(asker.cookie);
+    const cookie = await teamCookie();
+    const all = (await t.app.inject({ method: "GET", url: "/v1/team/companies", headers: { cookie } })).json();
+    expect(all.counts.help).toBe(1);
+    // Newest first would put the bakery on top; the owner who asked for help comes first instead.
+    expect(all.companies.map((c: { name: string }) => c.name)).toEqual(["Tako Cheena", "Corner Bakery"]);
+    expect(all.companies[0]).toMatchObject({
+      open_help: 1,
+      help: { reason: "no_ad_account", name: "Mario Pérez", channel: "phone", contact: "+14075550132", step: "business", handled_at: null },
+    });
+    expect(all.companies[1]).toMatchObject({ open_help: 0, help: null });
+    const help = (await t.app.inject({ method: "GET", url: "/v1/team/companies?filter=help", headers: { cookie } })).json();
+    expect(help.companies.map((c: { name: string }) => c.name)).toEqual(["Tako Cheena"]);
+  });
+
+  it("marks a request handled, by whom, and it leaves the open list", async () => {
+    const asker = await owner("a@tako.com", "Tako Cheena");
+    const id = await ask(asker.cookie);
+    const cookie = await teamCookie();
+    const res = await t.app.inject({ method: "POST", url: `/v1/team/companies/${asker.user.id}/help/${id}/handled`, headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().help).toMatchObject({ id, handled_by: TEAM_EMAIL, handled_at: expect.any(String) });
+    const list = (await t.app.inject({ method: "GET", url: "/v1/team/companies", headers: { cookie } })).json();
+    expect(list.counts.help).toBe(0);
+    expect(list.companies[0]).toMatchObject({ open_help: 0, help: { id, handled_by: TEAM_EMAIL } });
+    const detail = (await t.app.inject({ method: "GET", url: `/v1/team/companies/${asker.user.id}`, headers: { cookie } })).json();
+    expect(detail.help_requests).toEqual([expect.objectContaining({ id, reason: "no_ad_account", handled_by: TEAM_EMAIL })]);
+  });
+
+  it("404s a request of another company, and needs a team session", async () => {
+    const asker = await owner("a@tako.com", "Tako Cheena");
+    const other = await owner("b@bakery.com", "Corner Bakery");
+    const id = await ask(asker.cookie);
+    const cookie = await teamCookie();
+    const wrong = await t.app.inject({ method: "POST", url: `/v1/team/companies/${other.user.id}/help/${id}/handled`, headers: { cookie } });
+    expect(wrong.statusCode).toBe(404);
+    const anon = await t.app.inject({ method: "POST", url: `/v1/team/companies/${asker.user.id}/help/${id}/handled`, headers: { cookie: asker.cookie } });
+    expect(anon.statusCode).toBe(401);
   });
 });
 
@@ -157,6 +213,18 @@ describe("GET /v1/team/companies/:id", () => {
     ]);
     // The crawl's steps (what pages said) never leave the API.
     expect(JSON.stringify(body)).not.toContain('"steps"');
+  });
+
+  it("shows what the owner typed on Find your business", async () => {
+    const { user } = await owner("a@tako.com", "Tako Cheena");
+    t.biz.identities.set(user.id, {
+      description: "Mexican restaurant", city: "Orlando", category: null, website: null, phone: null, logoUrl: null, socials: null, identifiedAt: new Date(),
+    });
+    const cookie = await teamCookie();
+    const body = (await t.app.inject({ method: "GET", url: `/v1/team/companies/${user.id}`, headers: { cookie } })).json();
+    expect(body).toMatchObject({ description: "Mexican restaurant", city: "Orlando", help_requests: [] });
+    const owned = body.facts.filter((f: { source: string }) => f.source === "owner").map((f: { key: string; value: unknown }) => [f.key, f.value]);
+    expect(owned).toEqual(expect.arrayContaining([["business.category", "Mexican restaurant"], ["area.served", "Orlando"]]));
   });
 
   it("404s an unknown id and needs a team session", async () => {

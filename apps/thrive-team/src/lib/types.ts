@@ -10,12 +10,32 @@ export interface Company {
   budget: { weekly_amount_cents: number; currency: string } | null;
   places_kept: number;
   last_lookup: { at: string; status: string | null } | null;
+  last_active_at: string;
+  /** The newest open help request, else the newest handled one. */
+  help: HelpRequest | null;
+  open_help: number;
+  /** Current facts by confidence; null before the first crawl or read. */
+  fact_counts: { high: number; medium: number; low: number } | null;
+}
+
+export interface HelpRequest {
+  id: string;
+  reason: string | null;
+  name: string | null;
+  /** phone or email */
+  channel: string;
+  contact: string;
+  note: string | null;
+  step: string;
+  created_at: string;
+  handled_at: string | null;
+  handled_by: string | null;
 }
 
 export interface CompanyList {
   page: number;
   has_more: boolean;
-  counts: { all: number; done: number; setup: number };
+  counts: { all: number; done: number; setup: number; help: number };
   companies: Company[];
 }
 
@@ -159,6 +179,9 @@ export interface CompanyDetail extends Company {
   phone: string | null;
   presence: string | null;
   owner_notes: string | null;
+  description: string | null;
+  city: string | null;
+  help_requests: HelpRequest[];
   places: Place[];
   runs: Run[];
   social_accounts: SocialAccount[];

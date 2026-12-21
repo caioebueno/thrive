@@ -21,7 +21,7 @@ import type { Candidate } from "../src/lib/channels.js";
 import type { PlaceSearcher, SearchInput, SearchUsage } from "../src/lib/placeSearch.js";
 import type { FetchedPage, PageFetcher } from "../src/lib/safeFetch.js";
 import { inlineQueue } from "../src/jobs/lookup.worker.js";
-import { runCounts, type CompanyRow, type TeamStore } from "../src/lib/team.js";
+import { pickHelp, runCounts, type CompanyRow, type TeamStore } from "../src/lib/team.js";
 import type { AssetRecord, GatherStore, MetaReadRecord, PastAdRow } from "../src/lib/gather.js";
 import type { FactInput, FactRecord } from "../src/lib/facts.js";
 import type { FactReader, FactReaderInput } from "../src/lib/factReader.js";
@@ -221,7 +221,19 @@ export function memoryBusinessStore(clock: () => Date) {
   const businesses = new Map<string, BusinessRecord>();
   const lookups = new Map<string, LookupRecord & { usage?: unknown; crawl?: unknown; costMicros?: number; error?: string | null }>();
   const places = new Map<string, (PlaceRecord & { businessId: string })[]>();
-  const support: { userId: string; reason: string; contact: string; channel: string; name?: string }[] = [];
+  const support: {
+    id: string;
+    userId: string;
+    reason: string | null;
+    contact: string;
+    channel: string;
+    name: string | null;
+    note: string | null;
+    step: string;
+    createdAt: Date;
+    handledAt: Date | null;
+    handledBy: string | null;
+  }[] = [];
   const budgets = new Map<string, BudgetRecord>();
   /** Identity fields by user id, for businesses that have them. */
   const identities = new Map<string, Omit<IdentityRecord, "name">>();
@@ -366,8 +378,9 @@ export function memoryBusinessStore(clock: () => Date) {
       return n;
     },
     async createSupportRequest(r) {
-      support.push(r);
-      return { id: `sr${support.length}` };
+      const id = `sr${support.length + 1}`;
+      support.push({ id, userId: r.userId, reason: r.reason ?? null, contact: r.contact, channel: r.channel, name: r.name ?? null, note: r.note ?? null, step: r.step, createdAt: clock(), handledAt: null, handledBy: null });
+      return { id };
     },
     async getBudget(userId) {
       if (!businesses.has(userId)) return null;
@@ -541,8 +554,11 @@ export function memoryTeamStore(
     if (gather) clearAll(gather);
     return { accounts };
   };
+  const helpOf = (userId: string) =>
+    biz.support.filter((r) => r.userId === userId).reverse().map(({ userId: _u, ...r }) => ({ ...r }));
   const row = (u: MeRecord): CompanyRow => {
     const b = biz.businesses.get(u.id) ?? null;
+    const help = helpOf(u.id);
     const c = mem.connections.get(u.id);
     const lookups = b ? [...biz.lookups.values()].filter((l) => l.businessId === b.id) : [];
     const budget = biz.budgets.get(u.id);
@@ -561,6 +577,10 @@ export function memoryTeamStore(
       placesKept: b ? (biz.places.get(b.id) ?? []).filter((p) => p.confirmed).length : 0,
       lastLookupAt: lookups.at(-1)?.createdAt ?? null,
       lastLookupStatus: lookups.at(-1)?.status ?? null,
+      lastActiveAt: help[0]?.createdAt ?? clock(),
+      help: pickHelp(help),
+      openHelp: help.filter((r) => !r.handledAt).length,
+      facts: null,
     };
   };
   const matching = (q: string | null) => {
@@ -571,14 +591,18 @@ export function memoryTeamStore(
   return {
     resetData,
     async listCompanies({ q, sort, filter, skip, take }) {
-      const hit = matching(q).filter((r) => (filter === "done" ? r.step === "ready" : filter === "setup" ? r.step !== "ready" : true));
+      const hit = matching(q).filter((r) =>
+        filter === "done" ? r.step === "ready" : filter === "setup" ? r.step !== "ready" : filter === "help" ? r.openHelp > 0 : true,
+      );
       if (sort === "name") hit.sort((a, b) => (a.name ?? "\uffff").localeCompare(b.name ?? "\uffff"));
       else hit.reverse();
+      // Stable, so newest first within each group.
+      if (sort === "attention") hit.sort((a, b) => Number(b.openHelp > 0) - Number(a.openHelp > 0));
       return hit.slice(skip, skip + take);
     },
     async countCompanies(q) {
       const rows = matching(q);
-      return { all: rows.length, done: rows.filter((r) => r.step === "ready").length };
+      return { all: rows.length, done: rows.filter((r) => r.step === "ready").length, help: rows.filter((r) => r.openHelp > 0).length };
     },
     async getCompany(userId) {
       const u = mem.users.get(userId);
@@ -591,6 +615,9 @@ export function memoryTeamStore(
         phone: null,
         presence: b?.presence ?? null,
         userNotes: null,
+        description: biz.identities.get(userId)?.description ?? null,
+        city: biz.identities.get(userId)?.city ?? null,
+        helpRequests: helpOf(userId),
         places: b ? (biz.places.get(b.id) ?? []).map((p) => ({ id: p.id, kind: p.kind, name: p.name, label: p.label, url: p.url, phone: p.phone, source: p.source, confidence: p.confidence, confirmed: p.confirmed })) : [],
         runs: runs.map((l) => ({
           id: l.id,
@@ -606,6 +633,13 @@ export function memoryTeamStore(
           error: l.error ?? null,
         })),
       };
+    },
+    async markHelpHandled(userId, requestId, by, at) {
+      const r = biz.support.find((x) => x.id === requestId && x.userId === userId);
+      if (!r) return null;
+      if (!r.handledAt) Object.assign(r, { handledAt: at, handledBy: by });
+      const { userId: _u, ...rest } = r;
+      return { ...rest };
     },
   };
 }

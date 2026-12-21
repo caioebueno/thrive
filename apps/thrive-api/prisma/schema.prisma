@@ -204,13 +204,15 @@ model SupportRequest {
   /// Phone number in E.164 (whatsapp/sms/phone) or an email address
   contact   String
   note      String?
-  /// Why they asked: business_not_found, no_sales_channel or no_online_presence
+  /// Why they asked: business_not_found, no_sales_channel, no_online_presence, no_ad_account or no_facebook_page
   reason    String?
   /// The name they gave on "Let's set this up together"
   name      String?
   /// Step the user was on when they asked for help
   step      Step
   handledAt DateTime?
+  /// Team member who marked it handled
+  handledBy String?
   createdAt DateTime       @default(now())
 
   @@index([userId])
