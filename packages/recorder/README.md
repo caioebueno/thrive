@@ -43,7 +43,7 @@ Props (all optional except `storeId`):
 | `recordScreen` | `true` | `false` keeps events only, no screen recording. |
 | `maskAllText` | `false` | Replace all page text in the recording with `*`. |
 | `respectDoNotTrack` | `true` | Skip visitors who send Do Not Track or Global Privacy Control. |
-| `endpoint` | production thrive-api | Point at staging or local thrive-api. |
+| `endpoint` | production thrive-api (`https://thrive-api-prod.up.railway.app`) | Point at staging (`https://thrive-api-production-9d3b8036.up.railway.app`) or local thrive-api. |
 | `flushIntervalMs` | `5000` | How often batches are sent. |
 | `debug` | `false` | Log to the console. |
 
