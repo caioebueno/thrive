@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { startFacebookConnect } from "@/lib/session";
+import { startFacebookConnect, useResetOnReturn } from "@/lib/session";
 import { moneyFormat, formatMoney } from "@/lib/money";
 import { AlertCircle, Briefcase, Check, FacebookMark, Info } from "../icons";
 import type { Assets, Settings } from "./types";
@@ -405,6 +405,7 @@ function AccountPanel({
 function WhoPanel({ who, onCancel }: { who: string | null; onCancel: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useResetOnReturn(() => setBusy(false));
   const go = async () => {
     setBusy(true);
     const err = await startFacebookConnect();
@@ -468,6 +469,7 @@ function PickBothPanel({
   }, [assets]);
 
   const [switching, setSwitching] = useState(false);
+  useResetOnReturn(() => setSwitching(false));
   const other = async () => {
     setSwitching(true);
     const err = await startFacebookConnect();
