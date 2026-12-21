@@ -102,6 +102,7 @@ export default function Privacy() {
         <h2 className="serif">Cookies and the Meta Pixel</h2>
         <p>Our website (thriveowners.com) and the Thrive app use the Meta Pixel, a small piece of code from Meta. It sets cookies in your browser and sends Meta information about your visit, such as the pages you open, your browser and device, your IP address, and when you create a Thrive account.</p>
         <p>We use this to measure and improve the ads we run for Thrive itself, for example to count how many people signed up after seeing one. Meta may also use this information to deliver and improve ads, as its own <a href="https://www.facebook.com/privacy/policy/">Privacy Policy</a> describes. This is about Thrive&apos;s own ads, not the ads we run for your business.</p>
+        <p>Our website may also record visits with Thrive&apos;s own tool, so we can see how people use the site and fix what confuses them. It notes the pages you open, where you click and scroll, and a replay of what the page showed. It hides what you type into forms, never stores your IP address, and keeps the visit in Thrive&apos;s own systems, not with an ad network.</p>
         <p>You can block or delete cookies in your browser settings, and choose how Meta uses this kind of information under <a href="https://www.facebook.com/adpreferences/ad_settings">Ad settings</a> in your Facebook or Instagram account. Thrive works without these cookies.</p>
       </section>
 
