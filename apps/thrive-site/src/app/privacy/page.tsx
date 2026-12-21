@@ -40,7 +40,7 @@ export default function Privacy() {
     <nav className="tabs" aria-label="On this page"><a href="#collect" className="on">What we collect</a><a href="#use">How we use it</a><a href="#share">Who we share it with</a><a href="#never">What we never do</a><a href="#meta">Your Meta account</a><a href="#cookies">Cookies and the Meta Pixel</a><a href="#keep">How long we keep it</a><a href="#rights">Your choices</a><a href="#delete">Delete your data</a><a href="#security">Security</a><a href="#kids">Children</a><a href="#changes">Changes</a><a href="#contact">Contact us</a></nav>
     <div className="doc">
       <section id="intro">
-        <p>Thrive is run by Bueno Partners LLC, 16475 Happy Eagle Dr, Clermont, FL 34714 ("Thrive", "we", "us"). We make and run Facebook and Instagram ads for small businesses, starting with restaurants. This policy covers the people who sign up for Thrive, the people on their team, and visitors to this website.</p>
+        <p>Thrive is run by Bueno Partners LLC, 16475 Happy Eagle Dr, Clermont, FL 34714 ("Thrive", "we", "us"). We make, test and run Facebook and Instagram ads for businesses. This policy covers the people who sign up for Thrive, the people on their team, and visitors to this website.</p>
       </section>
 
       <section id="collect">
@@ -49,7 +49,7 @@ export default function Privacy() {
         <div className="kinds">
           <div className="kind"><span className="tag">From you</span><h3>Your account</h3><p>Your name, email, business name and the details you type in during setup, like your weekly ad budget, where customers buy from you, and the answers you give us about your business.</p></div>
           <div className="kind"><span className="tag">From Meta, with your OK</span><h3>Your Facebook and Instagram</h3><p>When you connect Meta, we get access to your Facebook Page, Instagram account and ad account, and the ad results Meta reports: spend, reach, clicks and messages.</p></div>
-          <div className="kind"><span className="tag">From public sources</span><h3>Your business online</h3><p>Public information about your business, such as your website, your public Instagram and Facebook posts, and your Google listing, hours and reviews. We use it to write ads and find where customers can order or book.</p></div>
+          <div className="kind"><span className="tag">From public sources</span><h3>Your business online</h3><p>Public information about your business, such as your website, your public Instagram and Facebook posts, and your Google listing, hours and reviews. We use it to write ads and find where customers can buy from you or get in touch.</p></div>
           <div className="kind"><span className="tag">Automatically</span><h3>How you use Thrive</h3><p>Basic device and usage data, like your browser, pages opened and when you approve a suggestion, so we can keep Thrive working and fix problems. Our website and app also use cookies, including the Meta Pixel (see <a href="#cookies">Cookies and the Meta Pixel</a>).</p></div>
         </div>
         <p>We don't collect data about your customers from your own systems. Ad results from Meta are totals, not a list of who saw your ads.</p>
@@ -102,6 +102,7 @@ export default function Privacy() {
         <h2 className="serif">Cookies and the Meta Pixel</h2>
         <p>Our website (thriveowners.com) and the Thrive app use the Meta Pixel, a small piece of code from Meta. It sets cookies in your browser and sends Meta information about your visit, such as the pages you open, your browser and device, your IP address, and when you create a Thrive account.</p>
         <p>We use this to measure and improve the ads we run for Thrive itself, for example to count how many people signed up after seeing one. Meta may also use this information to deliver and improve ads, as its own <a href="https://www.facebook.com/privacy/policy/">Privacy Policy</a> describes. This is about Thrive&apos;s own ads, not the ads we run for your business.</p>
+        <p>Our website may also record visits with Thrive&apos;s own tool, so we can see how people use the site and fix what confuses them. It notes the pages you open, where you click and scroll, and a replay of what the page showed. It hides what you type into forms, never stores your IP address, and keeps the visit in Thrive&apos;s own systems, not with an ad network.</p>
         <p>You can block or delete cookies in your browser settings, and choose how Meta uses this kind of information under <a href="https://www.facebook.com/adpreferences/ad_settings">Ad settings</a> in your Facebook or Instagram account. Thrive works without these cookies.</p>
       </section>
 
@@ -160,7 +161,7 @@ export default function Privacy() {
     <p>Set your weekly budget. Thrive does the rest.</p>
     <a className="btn big" href={`${APP_URL}/signup`}>Start free trial</a>
   </div>
-  <footer><div className="fcol"><span className="logo">Thr<i>ı</i>ve</span><span>AI ad agency for local businesses</span></div><nav aria-label="Company"><a href="/#how">How it works</a><a href="/pricing">Pricing</a><a href="/privacy" aria-current="page" style={{ color: "var(--ink)" }}>Privacy</a><a href="#">Terms</a><a href="#delete">Data deletion</a><a href="#">Contact</a></nav><span className="fnote">Questions about your data? privacy@thriveowners.com</span></footer>
+  <footer><div className="fcol"><span className="logo">Thr<i>ı</i>ve</span><span>AI ad agency that tests, measures and learns</span></div><nav aria-label="Company"><a href="/#how">How it works</a><a href="/pricing">Pricing</a><a href="/privacy" aria-current="page" style={{ color: "var(--ink)" }}>Privacy</a><a href="#">Terms</a><a href="#delete">Data deletion</a><a href="#">Contact</a></nav><span className="fnote">Questions about your data? privacy@thriveowners.com</span></footer>
 </main>
     </>
   );

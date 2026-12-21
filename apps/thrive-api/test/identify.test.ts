@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDENTIFIES_PER_DAY } from "../src/routes/business.js";
-import { facebookPageId, graphFacebookPicture, logoFromPage, sameName, scoreCandidate, toReported } from "../src/lib/identify.js";
+import { describeIdentify, facebookPageId, graphFacebookPicture, logoFromPage, matchesOwnerLinks, ownerLinks, sameName, scoreCandidate, toReported } from "../src/lib/identify.js";
 import { cookieFrom, reported, testApp, tokenFrom } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof testApp>>;
@@ -39,7 +39,7 @@ describe("POST /v1/business/identify", () => {
     t.web.pages["https://rosaskitchen.com/"] = { html: SITE };
     t.identify.results = [[reported()]];
     const { body } = await find();
-    expect(t.identify.inputs[0]).toEqual({ name: "Rosas Kitchen", description: "Mexican restaurant", city: "Newark, NJ", exclude: [] });
+    expect(t.identify.inputs[0]).toEqual({ name: "Rosas Kitchen", description: "Mexican restaurant", city: "Newark, NJ", foundAt: null, exclude: [] });
     expect(body).toMatchObject({ status: "done", attempt: 1, rejected: false, can_search_again: true });
     expect(body.candidates).toEqual([
       {
@@ -100,6 +100,25 @@ describe("POST /v1/business/identify", () => {
     expect(body.candidates[0].logo_url).toBe("https://rosaskitchen.com/img/rosa-logo.png");
   });
 
+  it("passes \"How do customers find you?\" to the search and saves it", async () => {
+    t.identify.results = [[reported()]];
+    await find({ name: "Rosas Kitchen", description: "Mexican restaurant", found_at: "  rosaskitchen.com and @rosaskitchennj  " });
+    expect(t.identify.inputs[0]).toMatchObject({ foundAt: "rosaskitchen.com and @rosaskitchennj" });
+    expect([...t.biz.identifies.values()][0]!.foundAt).toBe("rosaskitchen.com and @rosaskitchennj");
+  });
+
+  it("counts a website or handle the owner named as one more source", async () => {
+    // Only Google backs this match up, which alone would be "medium".
+    t.identify.results = [[reported({ evidence: [{ source: "google", url: null, matched: ["name", "category"] }] })]];
+    const { body } = await find({ name: "Rosas Kitchen", description: "Mexican restaurant", found_at: "Instagram @RosasKitchenNJ" });
+    expect(body.candidates[0].confidence).toBe("high");
+  });
+
+  it("rejects a \"How do customers find you?\" over 500 characters", async () => {
+    const res = await req("POST", "/v1/business/identify", { name: "Rosa", description: "Tacos", found_at: "x".repeat(501) });
+    expect(res.statusCode).toBe(422);
+  });
+
   it("drops a website that doesn't load and keeps the match on its other sources", async () => {
     t.identify.results = [[reported()]];
     const { body } = await find();
@@ -149,7 +168,7 @@ describe("POST /v1/business/identify", () => {
 
   it("limits searches per day", async () => {
     for (let i = 0; i < IDENTIFIES_PER_DAY; i++) {
-      await t.biz.store.createIdentify(userId, { name: "x", description: "y", city: null, attempt: 1 });
+      await t.biz.store.createIdentify(userId, { name: "x", description: "y", city: null, foundAt: null, attempt: 1 });
       await t.biz.store.updateIdentify([...t.biz.identifies.keys()].at(-1)!, { status: "failed" });
     }
     const res = await req("POST", "/v1/business/identify", { name: "Rosa’s Kitchen", description: "Tacos" });
@@ -257,6 +276,21 @@ describe("identify helpers", () => {
     expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Austin, TX" }))).toBe("low");
     expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Harrison, NJ", in_area: true }))).toBe("high");
     expect(scoreCandidate({ name: "Rosa’s Kitchen", city: "Newark" }, reported({ city: "Austin, TX", in_area: false }))).toBe("low");
+  });
+
+  it("reads websites and handles from the owner's words", () => {
+    const links = ownerLinks("Our site https://www.LumenSupply.com/shop, Instagram @lumensupply. Also facebook.com/lumen.supply/ and email hi@lumen.co");
+    expect(links).toEqual({ hosts: ["lumensupply.com"], instagram: [], facebook: ["lumen.supply"], handles: ["lumensupply"] });
+    expect(ownerLinks(null)).toEqual({ hosts: [], instagram: [], facebook: [], handles: [] });
+    expect(matchesOwnerLinks({ website: "https://lumensupply.com/", instagram: null, facebook: null }, links)).toBe(true);
+    expect(matchesOwnerLinks({ website: null, instagram: "https://www.instagram.com/LumenSupply", facebook: null }, links)).toBe(true);
+    expect(matchesOwnerLinks({ website: "https://other.com/", instagram: null, facebook: null }, links)).toBe(false);
+  });
+
+  it("gives the owner's words to the search as clues, fenced off", () => {
+    const text = describeIdentify({ name: "Lumen", description: "Gifts", city: null, foundAt: "lumensupply.com", exclude: [] });
+    expect(text).toContain("<owner_text>\nlumensupply.com\n</owner_text>");
+    expect(describeIdentify({ name: "Lumen", description: "Gifts", city: null, foundAt: null, exclude: [] })).not.toContain("owner_text");
   });
 
   it("reads the Page from a Facebook link", () => {

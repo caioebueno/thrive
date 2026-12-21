@@ -567,6 +567,8 @@ model BusinessIdentify {
   /// "What do you do?"
   description String
   city        String?
+  /// "How do customers find you?" in the owner's words: links, @handles, marketplaces
+  foundAt     String?
   /// 1 for the first search, 2 for the next. After 2 misses the owner can only ask Thrive for help.
   attempt     Int          @default(1)
   status      LookupStatus @default(queued)

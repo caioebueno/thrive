@@ -60,7 +60,7 @@ export function safeFetcher(opts: { timeoutMs?: number; fetch?: typeof fetch } =
         redirect: "manual",
         signal,
         headers: {
-          "user-agent": "Mozilla/5.0 (compatible; ThriveBot/1.0; +https://thrive-web-alpha.vercel.app)",
+          "user-agent": "Mozilla/5.0 (compatible; ThriveBot/1.0; +https://thriveowners.com)",
           accept: "text/html,application/xhtml+xml",
         },
       });

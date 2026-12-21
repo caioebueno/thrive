@@ -71,6 +71,7 @@ interface Identify extends IdentifySummary {
   name: string;
   description: string;
   city: string | null;
+  found_at: string | null;
   candidates: Match[];
 }
 
@@ -78,6 +79,8 @@ interface FindFields {
   name: string;
   description: string;
   city: string;
+  /** "How do customers find you?" */
+  foundAt: string;
 }
 
 const POLL_MS = 2000;
@@ -130,7 +133,7 @@ export function BusinessStep() {
   const me = useMe((step) => step === "business");
   const [ready, setReady] = useState(false);
   const [identity, setIdentity] = useState<Identity | null>(null);
-  const [fields, setFields] = useState<FindFields>({ name: "", description: "", city: "" });
+  const [fields, setFields] = useState<FindFields>({ name: "", description: "", city: "", foundAt: "" });
   const [identifyId, setIdentifyId] = useState<string | null>(null);
   const [identify, setIdentify] = useState<Identify | null>(null);
   const [lookupId, setLookupId] = useState<string | null>(null);
@@ -150,7 +153,7 @@ export function BusinessStep() {
         const b = res.data.business?.identified ? res.data.business : null;
         setIdentity(b);
         setPresence(b?.presence ?? "");
-        if (b) setFields({ name: b.name, description: b.description ?? "", city: b.city ?? "" });
+        if (b) setFields({ name: b.name, description: b.description ?? "", city: b.city ?? "", foundAt: "" });
         if (b) setLookupId(res.data.lookup_id);
         else if (res.data.identify) setIdentifyId(res.data.identify.id);
         const reason: HelpReason = b ? "no_sales_channel" : "business_not_found";
@@ -164,7 +167,7 @@ export function BusinessStep() {
     identifyId && !identity ? `/v1/business/identify/${identifyId}` : null,
     (d) => {
       setIdentify(d);
-      setFields((f) => (f.name ? f : { name: d.name, description: d.description, city: d.city ?? "" }));
+      setFields((f) => (f.name ? f : { name: d.name, description: d.description, city: d.city ?? "", foundAt: d.found_at ?? "" }));
     },
     setPollError,
   );
@@ -242,7 +245,7 @@ export function BusinessStep() {
         identify={identify}
         onConfirmed={(b) => {
           setIdentity({ ...b, presence: null });
-          setFields({ name: b.name, description: b.description ?? "", city: b.city ?? "" });
+          setFields((f) => ({ name: b.name, description: b.description ?? "", city: b.city ?? "", foundAt: f.foundAt }));
           setLookupId(null);
           setLookup(null);
           setView(null);
@@ -304,7 +307,7 @@ export function BusinessStep() {
 async function startIdentify(f: FindFields): Promise<{ id: string | null; error: string | null; field?: string; code?: string }> {
   const res = await api<{ identify_id: string }>("/v1/business/identify", {
     method: "POST",
-    body: { name: f.name.trim(), description: f.description.trim(), city: f.city.trim() || null },
+    body: { name: f.name.trim(), description: f.description.trim(), city: f.city.trim() || null, found_at: f.foundAt.trim() || null },
   });
   if (res.ok) return { id: res.data.identify_id, error: null };
   if (res.error.code === "identify_running" && "identify_id" in res.error) return { id: String(res.error.identify_id), error: null };
@@ -313,8 +316,8 @@ async function startIdentify(f: FindFields): Promise<{ id: string | null; error:
 
 const FIND_COPY = {
   first: { title: "Find your business", lead: "Tell us your name and what you do. We’ll find you online.", button: "Find my business" },
-  missed: { title: "We couldn’t find you", lead: "Check the spelling, or add your city.", button: "Search again" },
-  rejected: { title: "Let’s try again", lead: "Check the spelling, or add your city, so we find the right one.", button: "Search again" },
+  missed: { title: "We couldn’t find you", lead: "Check the spelling, add your city, or tell us where people find you online.", button: "Search again" },
+  rejected: { title: "Let’s try again", lead: "Check the spelling, add your city, or tell us where people find you online, so we find the right one.", button: "Search again" },
 } as const;
 
 /** A1 and A4: business name, what they do and city; the same form after a miss. */
@@ -337,7 +340,7 @@ function FindView({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ name?: string; description?: string; city?: string; page?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; description?: string; city?: string; foundAt?: string; page?: string }>({});
   const back = useStepBack(me, (m) => setErrors({ page: m }));
   const nameRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLInputElement>(null);
@@ -352,7 +355,7 @@ function FindView({
     if (busy) return;
     const next = {
       name: fields.name.trim() ? undefined : "Enter your business name.",
-      description: fields.description.trim().length >= 2 ? undefined : "Tell us what you do, like “nail salon”.",
+      description: fields.description.trim().length >= 2 ? undefined : "Tell us what you sell or offer.",
     };
     setErrors(next);
     if (next.name) return nameRef.current?.focus();
@@ -364,6 +367,7 @@ function FindView({
     if (res.code === "wrong_step") return router.replace(STEP_PATH[me.onboarding.step]);
     if (res.code === "no_tries_left" && onHelp) return onHelp();
     if (res.field === "name" || res.field === "description" || res.field === "city") setErrors({ [res.field]: res.error! });
+    else if (res.field === "found_at") setErrors({ foundAt: res.error! });
     else setErrors({ page: res.error! });
   };
 
@@ -390,7 +394,7 @@ function FindView({
           value={fields.description}
           onChange={set("description")}
           error={errors.description}
-          hint={mode === "first" ? "A few words, like “nail salon” or “taco truck”." : undefined}
+          hint={mode === "first" ? "A few words about what you sell or offer." : undefined}
           inputRef={descRef}
           maxLength={120}
         />
@@ -404,6 +408,17 @@ function FindView({
           hint={mode === "first" ? "Helps us tell you apart from places with the same name." : undefined}
           autoComplete="address-level2"
           maxLength={80}
+        />
+        <FoundAtField
+          value={fields.foundAt}
+          onChange={set("foundAt")}
+          error={errors.foundAt}
+          placeholder={mode === "first" ? undefined : "Your website, Instagram, or anywhere else people find you"}
+          hint={
+            mode === "first"
+              ? "Your website, social pages or anywhere else people find you. Helps us find the right business."
+              : "A link or handle is the quickest way for us to find you."
+          }
         />
         {errors.page && <ErrorLine message={errors.page} />}
         <button type="submit" className={a.primary} aria-busy={busy}>
@@ -419,6 +434,48 @@ function FindView({
         )}
       </form>
     </>
+  );
+}
+
+/** "How do customers find you?": optional links, handles or places, which steer the search. */
+function FoundAtField({
+  value,
+  onChange,
+  error,
+  hint,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  error?: string;
+  hint: string;
+  placeholder?: string;
+}) {
+  return (
+    <div className={a.field}>
+      <label className={a.label} htmlFor="business-found-at">
+        How do customers find you?<span className={s.optional}> (optional)</span>
+      </label>
+      <textarea
+        id="business-found-at"
+        className={s.textarea}
+        value={value}
+        placeholder={placeholder}
+        maxLength={500}
+        rows={3}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? "business-found-at-error business-found-at-hint" : "business-found-at-hint"}
+      />
+      {error && (
+        <p id="business-found-at-error" className={a.fieldError}>
+          {error}
+        </p>
+      )}
+      <span id="business-found-at-hint" className={s.hint}>
+        {hint}
+      </span>
+    </div>
   );
 }
 
