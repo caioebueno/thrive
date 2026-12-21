@@ -589,7 +589,7 @@ model BusinessIdentify {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Site recordings: what visitors do on a customer's landing page or website. The team creates a data store for a
-// customer, which gets a public key (ds_...). The customer's site loads @thrive/recorder with that key, and the
+// customer, which gets a public key (ds_...). The customer's site loads @thriveowners/recorder with that key, and the
 // recorder sends sessions, interaction events and rrweb recording chunks to POST /v1/collect/:key.
 // ---------------------------------------------------------------------------------------------------------------
 

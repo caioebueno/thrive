@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 
 /**
- * Site recordings: the team makes a data store for a customer, the customer's site runs @thrive/recorder with the
+ * Site recordings: the team makes a data store for a customer, the customer's site runs @thriveowners/recorder with the
  * store's public key, and the recorder posts batches to /v1/collect/:key. This file holds the wire format, the
  * limits and the small pure helpers; siteStore.ts saves it all.
  */
@@ -57,7 +57,7 @@ export function originAllowed(origin: string | undefined, allowed: string[]): bo
   return allowed.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
-// ---- Wire format: what @thrive/recorder sends. Keep in step with packages/recorder/src/types.ts. ----
+// ---- Wire format: what @thriveowners/recorder sends. Keep in step with packages/recorder/src/types.ts. ----
 
 const shortText = (max: number) => z.string().max(max * 4).transform((s) => s.slice(0, max));
 const ms = z.number().int().min(0).max(8.64e15);

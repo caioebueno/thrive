@@ -1,4 +1,4 @@
-# @thrive/recorder
+# @thriveowners/recorder
 
 Records visits to a customer's site into a Thrive **data store**: page views, clicks, rage clicks, scroll depth,
 form sends, errors, custom events and conversions, plus an [rrweb](https://github.com/rrweb-io/rrweb) screen
@@ -8,7 +8,7 @@ recording. The Thrive team makes the data store in the team app (Data stores →
 
 ```tsx
 // app/layout.tsx
-import { ThriveRecorder } from "@thrive/recorder/react";
+import { ThriveRecorder } from "@thriveowners/recorder/react";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -24,7 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 Conversions and other custom events:
 
 ```tsx
-import { TrackClick, useThrive } from "@thrive/recorder/react";
+import { TrackClick, useThrive } from "@thriveowners/recorder/react";
 
 const { track } = useThrive();
 track("order_click", { item: "tacos" }, { conversion: true });
@@ -50,7 +50,7 @@ Props (all optional except `storeId`):
 ## Without React
 
 ```ts
-import { createRecorder } from "@thrive/recorder";
+import { createRecorder } from "@thriveowners/recorder";
 const recorder = createRecorder({ storeId: "ds_8f2k1m9q4x7w3b5n" });
 recorder.track("signup", {}, { conversion: true });
 ```

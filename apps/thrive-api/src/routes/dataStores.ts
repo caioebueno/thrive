@@ -106,7 +106,7 @@ function eventJson(e: SiteEventRecord) {
 
 /**
  * Data stores, in the team area: one per customer site. Creating one gives the public key the site's
- * @thrive/recorder sends with. Reads are for any team member; creating and changing are admin only.
+ * @thriveowners/recorder sends with. Reads are for any team member; creating and changing are admin only.
  */
 export const dataStoreRoutes: FastifyPluginAsync = async (app) => {
   const roster = () => app.deps.teamMembers;
