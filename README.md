@@ -55,7 +55,7 @@ Two environments, each fed by one branch. Work merges into `staging`; releasing 
 | --- | --- | --- |
 | Landing page (`apps/thrive-site`) | Vercel `thrive-site-staging`, https://staging.thriveowners.com | Vercel `thrive-site`, https://thriveowners.com |
 | Web app (`apps/thrive-web`) | Vercel `thrive-web`, https://app.staging.thriveowners.com | Vercel `thrive-web-prod`, https://app.thriveowners.com |
-| Team app (`apps/thrive-team`) | Vercel `thrive-team`, https://staging.team.thriveowners.com | Vercel `thrive-team-prod`, https://team.thriveowners.com |
+| Team app (`apps/thrive-team`) | Vercel `thrive-team`, https://team.staging.thriveowners.com | Vercel `thrive-team-prod`, https://team.thriveowners.com |
 | API (`apps/thrive-api`) | Railway project "Thrive", environment `production`, https://thrive-api-production-9d3b8036.up.railway.app | Railway project "Thrive", environment `prod`, https://thrive-api-prod.up.railway.app |
 
 Railway's environment named `production` is staging for historical reasons; real production is `prod`. Each Railway environment has its own Postgres and Redis.
