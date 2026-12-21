@@ -1,13 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, preload, type ApiErrorBody } from "@/lib/api";
 import { rememberStep, STEP_PATH, startFacebookConnect, useMe, type Me, type Step } from "@/lib/session";
 import { AlertCircle, Info, MessageCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
 import { HelpSentView, HelpView, helpAsked, type HelpReason } from "./HelpRequest";
+import { BackButton, useStepBack } from "./parts";
+
+/** useStepBack needs a Me before /v1/me answers; Back isn't shown until it does. */
+const FALLBACK_ME: Me = { user: { id: "", email: "" }, business: null, onboarding: { step: "pick_assets", can_go_back: false } };
 
 type Missing = "page" | "ad_account" | "payment_method";
 
@@ -59,6 +63,9 @@ export function PickAssets() {
   const [stillMissing, setStillMissing] = useState(false);
   // "Get help" on the Missing and Read-only screens: Thrive calls them and sets it up with them.
   const [help, setHelp] = useState<{ reason: HelpReason; sent: boolean } | null>(null);
+  // Back to Connect Facebook, on every Pick and Missing screen.
+  const back = useStepBack(me ?? FALLBACK_ME, (message) => setLoadError({ code: "back_failed", message }));
+  const backEl = back.goBack ? <BackButton onClick={back.goBack} disabled={back.busy || checking} /> : null;
 
   const load = useCallback(
     async (refresh: boolean) => {
@@ -121,6 +128,7 @@ export function PickAssets() {
   if (loadError) {
     return (
       <>
+        {backEl}
         <h1 className={`serif ${a.title}`}>Pick your ad account</h1>
         <div className={a.fields}>
           <div className={a.pageError} role="alert">
@@ -150,7 +158,7 @@ export function PickAssets() {
 
   // Ad accounts are there, but every one is read-only.
   if (assets.missing.join(",") === "ad_account" && assets.ad_accounts.some((x) => x.read_only)) {
-    return <ReadOnlyView assets={assets} onHelp={() => askHelp("no_ad_account")} />;
+    return <ReadOnlyView assets={assets} back={backEl} onHelp={() => askHelp("no_ad_account")} />;
   }
 
   if (assets.missing.length) {
@@ -160,15 +168,16 @@ export function PickAssets() {
         checking={checking}
         stillMissing={stillMissing}
         onCheck={checkAgain}
+        back={backEl}
         onHelp={() => askHelp(assets.missing.includes("page") ? "no_facebook_page" : "no_ad_account")}
       />
     );
   }
 
-  return <PickView assets={assets} me={me} />;
+  return <PickView assets={assets} me={me} back={backEl} />;
 }
 
-function PickView({ assets, me }: { assets: Assets; me: Me }) {
+function PickView({ assets, me, back }: { assets: Assets; me: Me; back: ReactNode }) {
   const router = useRouter();
   // Nothing is picked for them: they choose both.
   const [accountId, setAccountId] = useState("");
@@ -210,6 +219,7 @@ function PickView({ assets, me }: { assets: Assets; me: Me }) {
 
   return (
     <>
+      {back}
       <h1 className={`serif ${a.title}`}>Pick your ad account</h1>
       <p className={a.lead}>
         {many
@@ -364,12 +374,14 @@ function MissingView({
   stillMissing,
   onCheck,
   onHelp,
+  back,
 }: {
   assets: Assets;
   checking: boolean;
   stillMissing: boolean;
   onCheck: () => void;
   onHelp: () => void;
+  back: ReactNode;
 }) {
   const miss = new Set(assets.missing);
   const copy = COPY[assets.missing.join(",")] ?? COPY["page,ad_account"]!;
@@ -378,6 +390,7 @@ function MissingView({
 
   return (
     <>
+      {back}
       <h1 className={`serif ${a.title}`}>{copy.title}</h1>
       <p className={a.lead}>{copy.lead}</p>
       <div className={a.fields}>
@@ -449,7 +462,7 @@ function MissingView({
 }
 
 /** Every ad account they have is read-only: they need Advertiser access, or a new account. */
-function ReadOnlyView({ assets, onHelp }: { assets: Assets; onHelp: () => void }) {
+function ReadOnlyView({ assets, onHelp, back }: { assets: Assets; onHelp: () => void; back: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reconnect = async () => {
@@ -464,6 +477,7 @@ function ReadOnlyView({ assets, onHelp }: { assets: Assets; onHelp: () => void }
   const one = assets.ad_accounts.length === 1;
   return (
     <>
+      {back}
       <h1 className={`serif ${a.title}`}>{one ? "Your ad account is read-only" : "Your ad accounts are read-only"}</h1>
       <p className={a.lead}>Thrive needs to run ads for you, and your role on {one ? "this account" : "these accounts"} only lets you look.</p>
       <div className={a.fields}>
