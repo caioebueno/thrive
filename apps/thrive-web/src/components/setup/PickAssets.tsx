@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, preload, type ApiErrorBody } from "@/lib/api";
-import { rememberStep, STEP_PATH, startFacebookConnect, useMe, type Me, type Step } from "@/lib/session";
+import { rememberStep, STEP_PATH, startFacebookConnect, useMe, useResetOnReturn, type Me, type Step } from "@/lib/session";
 import { AlertCircle, Info, MessageCircle, Spinner } from "../icons";
 import a from "../auth/auth.module.css";
 import s from "./setup.module.css";
@@ -281,6 +281,7 @@ function PickView({
     else setError(res.error.message);
   };
 
+  useResetOnReturn(() => setBusy(null));
   const reconnect = async () => {
     if (busy) return;
     setBusy("reconnect");
@@ -548,6 +549,7 @@ function MissingView({
 function ReadOnlyView({ assets, onHelp, back }: { assets: Assets; onHelp: () => void; back: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useResetOnReturn(() => setBusy(false));
   const reconnect = async () => {
     if (busy) return;
     setBusy(true);

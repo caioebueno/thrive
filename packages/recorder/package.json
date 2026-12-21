@@ -1,6 +1,6 @@
 {
   "name": "@thriveowners/recorder",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Records visits to a customer's site (page views, clicks, scroll, conversions and an rrweb screen recording) into a Thrive data store.",
   "type": "module",
   "sideEffects": false,

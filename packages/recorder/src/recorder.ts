@@ -1,7 +1,8 @@
 import { clickTarget, describeElement, elementText, nextScrollStep, RageClicks, randomId, scrollDepth } from "./dom.js";
 import type { CollectAnswer, PropValue, RecordingEvent, WireBatch, WireEvent, WireSession } from "./types.js";
 
-export const DEFAULT_ENDPOINT = "https://thrive-api-production-9d3b8036.up.railway.app";
+// Production thrive-api (Railway environment "prod"). Staging is thrive-api-production-9d3b8036.up.railway.app.
+export const DEFAULT_ENDPOINT = "https://thrive-api-prod.up.railway.app";
 
 export interface RecorderOptions {
   /** The data store's public key from the Thrive team area, like "ds_8f2k1m9q4x7w3b5n". */
