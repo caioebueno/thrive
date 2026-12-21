@@ -94,17 +94,17 @@ export function source(v: SiteVisit): string {
 
 /** The code a customer site needs, for the install box. */
 export function snippet(key: string): string {
-  return `npm install @thrive/recorder
+  return `npm install @thriveowners/recorder
 
 // In the root layout (Next.js: app/layout.tsx, inside <body>)
-import { ThriveRecorder } from "@thrive/recorder/react";
+import { ThriveRecorder } from "@thriveowners/recorder/react";
 
 <ThriveRecorder storeId="${key}">
   {children}
 </ThriveRecorder>
 
 // Mark what counts as a conversion
-import { useThrive } from "@thrive/recorder/react";
+import { useThrive } from "@thriveowners/recorder/react";
 const { track } = useThrive();
 track("order_click", { item: "tacos" }, { conversion: true });`;
 }

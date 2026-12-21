@@ -29,7 +29,7 @@ function cors(req: FastifyRequest, reply: FastifyReply): void {
 }
 
 /**
- * Public routes @thrive/recorder posts to. The body is JSON sent as text/plain (so browsers skip the preflight and
+ * Public routes @thriveowners/recorder posts to. The body is JSON sent as text/plain (so browsers skip the preflight and
  * navigator.sendBeacon works on page hide). Answers { record } so the recorder knows whether to keep recording.
  */
 export const collectRoutes: FastifyPluginAsync = async (app) => {
