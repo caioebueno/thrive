@@ -65,6 +65,8 @@ export interface IdentifyRecord {
   name: string;
   description: string;
   city: string | null;
+  /** "How do customers find you?" */
+  foundAt: string | null;
   attempt: number;
   status: LookupStatus;
   candidates: IdentifyCandidate[];
@@ -170,7 +172,7 @@ export interface BusinessStore {
    * When the name changes, earlier places are removed, since they were for another business.
    */
   saveIdentity(userId: string, i: Omit<IdentityRecord, "identifiedAt"> & { at: Date }): Promise<BusinessRecord>;
-  createIdentify(userId: string, i: { name: string; description: string; city: string | null; attempt: number }): Promise<IdentifyRecord>;
+  createIdentify(userId: string, i: { name: string; description: string; city: string | null; foundAt: string | null; attempt: number }): Promise<IdentifyRecord>;
   getIdentify(id: string): Promise<IdentifyRecord | null>;
   latestIdentify(userId: string): Promise<IdentifyRecord | null>;
   /** The owner's last searches, newest first. */
@@ -259,6 +261,7 @@ function toIdentify(r: {
   name: string;
   description: string;
   city: string | null;
+  foundAt: string | null;
   attempt: number;
   status: string;
   candidates: Prisma.JsonValue;
@@ -272,6 +275,7 @@ function toIdentify(r: {
     name: r.name,
     description: r.description,
     city: r.city,
+    foundAt: r.foundAt,
     attempt: r.attempt,
     status: r.status as LookupStatus,
     candidates: Array.isArray(r.candidates) ? (r.candidates as unknown as IdentifyCandidate[]) : [],

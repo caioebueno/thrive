@@ -25,11 +25,19 @@ export const BusinessBody = z.object({
 
 export const IdentifyBody = z.object({
   name: z.string().trim().min(1, "Enter your business name.").max(120),
-  description: z.string().trim().min(2, "Tell us what you do, like “nail salon”.").max(120),
+  description: z.string().trim().min(2, "Tell us what you sell or offer.").max(120),
   city: z
     .string()
     .trim()
     .max(80)
+    .optional()
+    .nullable()
+    .transform((v) => v || null),
+  /** "How do customers find you?": links, @handles or places, in their own words. */
+  found_at: z
+    .string()
+    .trim()
+    .max(500, "Keep it under 500 characters")
     .optional()
     .nullable()
     .transform((v) => v || null),
