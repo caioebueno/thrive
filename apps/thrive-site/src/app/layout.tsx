@@ -10,9 +10,9 @@ const fraunces = Fraunces({ subsets: ["latin"], axes: ["SOFT", "opsz"], variable
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://thriveowners.com"),
-  title: { default: "Thrive: your AI ad agency for local businesses", template: "%s · Thrive" },
+  title: { default: "Thrive: your AI ad agency", template: "%s · Thrive" },
   description:
-    "Thrive builds and improves your Facebook and Instagram ads every day, and tells you each morning what they brought in. 30 days free, then $49 a month.",
+    "Thrive builds, tests and improves your Facebook and Instagram ads every day, and tells you each morning what they brought in. 30 days free, then $49 a month.",
   openGraph: { siteName: "Thrive", type: "website" },
 };
 

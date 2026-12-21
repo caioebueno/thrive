@@ -162,3 +162,36 @@ h1,h2,h3,.lead,.sub{text-wrap:balance}
 .bars2 i{font-style:normal;height:40px;border-radius:8px;display:flex;align-items:center;padding:0 16px;font-weight:600;white-space:nowrap}
 @media(max-width:960px){.plan,.split{grid-template-columns:minmax(0,1fr)}.split{gap:32px}}
 @media(max-width:600px){.pl,.pr{padding:32px 24px}.price b{font-size:64px}.inc{grid-template-columns:minmax(0,1fr)}.bars2 div{grid-template-columns:minmax(0,1fr);gap:8px}.bill{padding:24px}}
+
+/* Testing section */
+.lab{background:var(--deep);color:#fff;border-top:0;padding:112px 0}
+.lab .kicker{background:rgba(255,255,255,.12);color:#cfe3d6}
+.lab h2{color:#fff;max-width:14em}
+.lab .lead{color:#cfe3d6;margin-bottom:56px}
+.duel{display:grid;grid-template-columns:minmax(0,1fr) 72px minmax(0,1fr);align-items:stretch;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:24px;padding:32px}
+.duel .vsx{display:grid;place-items:center;font-family:var(--font-serif),Georgia,serif;font-size:24px;color:#9cc7ab}
+.vcard{background:#fff;color:var(--ink);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.vcard .vh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;font-size:13px;color:var(--mute)}
+.vcard .vh b{color:var(--ink);font-weight:600}
+.vimg{height:180px;display:flex;align-items:flex-end;padding:16px;color:#fff;font-family:var(--font-serif),Georgia,serif;font-size:22px;line-height:1.2}
+.vimg.a{background:linear-gradient(135deg,#d9d6cf,#a8a49a);color:#2b2b28}
+.vimg.b{background:radial-gradient(110% 110% at 25% 15%,#e9b27a,#8a4f22 70%)}
+.vstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line)}
+.vstats div{padding:16px;font-size:13px;color:var(--mute);border-left:1px solid var(--line)}
+.vstats div:first-child{border-left:0}
+.vstats b{display:block;font-size:24px;font-family:var(--font-serif),Georgia,serif;font-weight:400;color:var(--ink);line-height:1.2}
+.vcard.lose{background:#f4f4f0}
+.vcard.lose .vstats b{color:#5c5c58}
+.vcard.win3{box-shadow:0 0 0 3px #9cdab0}
+.vcard.win3 .vstats div:first-child b{color:var(--green)}
+.badge{position:absolute;top:56px;right:16px;background:var(--green);color:#fff;font-size:13px;font-weight:600;border-radius:999px;padding:6px 12px}
+.badge.off{background:#fff;color:#6b6b6b;border:1px solid #deded6}
+.loop{list-style:none;margin:56px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));counter-reset:st}
+.loop li{position:relative;padding:28px 24px 0 0;border-top:2px solid rgba(255,255,255,.2);counter-increment:st}
+.loop li::before{content:counter(st);position:absolute;top:-17px;left:0;width:32px;height:32px;border-radius:50%;background:#fff;color:var(--deep);display:grid;place-items:center;font-size:14px;font-weight:700}
+.loop li:first-child{border-top-color:#9cdab0}
+.loop h3{margin:0 0 8px;font-size:18px;font-weight:600;font-family:inherit;color:#fff}
+.loop p{margin:0;color:#cfe3d6;font-size:15px;line-height:1.5}
+.lab .ex{color:#9cc7ab;margin-top:16px}
+@media(max-width:960px){.duel{grid-template-columns:minmax(0,1fr);gap:16px;padding:16px}.duel .vsx{height:24px;font-size:20px}.loop{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:40px}}
+@media(max-width:600px){.lab{padding:72px 0}.loop{grid-template-columns:minmax(0,1fr)}.vimg{height:140px;font-size:20px}.vstats b{font-size:20px}.vstats div{padding:12px}}
