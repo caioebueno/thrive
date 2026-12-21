@@ -33,20 +33,23 @@ export interface CompanySources {
 export async function loadCompanyData(src: CompanySources, userId: string): Promise<CompanyData | null> {
   const b = await src.business.getBusiness(userId);
   if (!b) return null;
-  const [stored, pastAds, assets, socialAccounts, places, budget] = await Promise.all([
+  const [stored, pastAds, assets, socialAccounts, places, budget, identity] = await Promise.all([
     src.gather.listFacts(b.id),
     src.gather.listPastAds(b.id),
     src.gather.listAssets(b.id),
     src.gather.listSocialAccounts(b.id),
     src.business.listPlaces(b.id),
     src.business.getBudget(userId),
+    src.business.getIdentity(userId),
   ]);
   const now = src.now();
   const owner = ownerFacts({
     name: b.name,
     presence: b.presence,
-    phone: null,
+    phone: identity?.phone ?? null,
     userNotes: null,
+    description: identity?.description ?? null,
+    city: identity?.city ?? null,
     weeklyBudget: budget?.weeklyCents != null ? `${money(budget.weeklyCents, budget.currency, budget.weeklyCents % 100 === 0)} a week` : null,
     updatedAt: now,
   });
