@@ -10,4 +10,4 @@ allowBuilds:
   msgpackr-extract: true
 
 minimumReleaseAgeExclude:
-  - "@thriveowners/recorder@0.1.0"
+  - "@thriveowners/recorder@0.1.0 || 0.1.1"

@@ -247,8 +247,8 @@ importers:
   apps/thrive-site:
     dependencies:
       '@thriveowners/recorder':
-        specifier: ^0.1.0
-        version: 0.1.0(react@19.3.1)
+        specifier: ^0.1.1
+        version: 0.1.1(react@19.3.1)
       next:
         specifier: ^16.5.1
         version: 16.5.1(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -303,8 +303,8 @@ importers:
   apps/thrive-web:
     dependencies:
       '@thriveowners/recorder':
-        specifier: ^0.1.0
-        version: 0.1.0(react@19.3.1)
+        specifier: ^0.1.1
+        version: 0.1.1(react@19.3.1)
       next:
         specifier: ^16.5.1
         version: 16.5.1(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1083,8 +1083,8 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
-  '@thriveowners/recorder@0.1.0':
-    resolution: {integrity: sha512-jNPef1Akv9Dc6f/WK0MBcELhR1/CH2xBPfeRu3y0nUUkS5oSnsQT8gHChnV0vZAqUoK1C0Ar7gsU61iAkJq9dw==}
+  '@thriveowners/recorder@0.1.1':
+    resolution: {integrity: sha512-jl/1KgxGXiUc4BxgVSClEkW+LOEaDqT3AKrg0jjBxtMg1Q9xvEKQGpmnvNNecPdHNvNaNV1tgwJYhX6OGSaZfA==}
     peerDependencies:
       react: '>=18'
     peerDependenciesMeta:
@@ -2629,7 +2629,7 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
-  '@thriveowners/recorder@0.1.0(react@19.3.1)':
+  '@thriveowners/recorder@0.1.1(react@19.3.1)':
     dependencies:
       rrweb: 2.4.1
     optionalDependencies:
