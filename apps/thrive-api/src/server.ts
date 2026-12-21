@@ -13,6 +13,8 @@ import { setupRoutes } from "./routes/setup.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { teamRoutes } from "./routes/team.js";
 import { journalRoutes } from "./routes/journal.js";
+import { collectRoutes } from "./routes/collect.js";
+import { dataStoreRoutes } from "./routes/dataStores.js";
 import { teamRoster } from "./lib/access.js";
 
 export interface BuildOptions extends FastifyServerOptions {
@@ -43,6 +45,8 @@ export async function buildServer(opts: BuildOptions): Promise<FastifyInstance> 
       await v1.register(settingsRoutes);
       await v1.register(journalRoutes);
       await v1.register(teamRoutes);
+      await v1.register(dataStoreRoutes);
+      await v1.register(collectRoutes);
     },
     { prefix: "/v1" },
   );
@@ -68,6 +72,7 @@ async function main(): Promise<void> {
   const { startMetaRead } = await import("./jobs/metaRead.worker.js");
   const { prismaSetupStore } = await import("./lib/setupStore.js");
   const { prismaTeamStore } = await import("./lib/team.js");
+  const { prismaSiteStore } = await import("./lib/siteStore.js");
   const e = env();
   const db = new PrismaClient();
   const business = prismaBusinessStore(db);
@@ -175,6 +180,7 @@ async function main(): Promise<void> {
       socialReads,
       planRuns,
       journal,
+      sites: prismaSiteStore(db),
       planRunQueue,
       tokenKey: e.TOKEN_ENC_KEY,
       business,

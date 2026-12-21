@@ -141,6 +141,7 @@ model Business {
   socialAccounts SocialAccount[]
   planRuns       PlanRun[]
   journalEntries JournalEntry[]
+  dataStores     DataStore[]
 }
 
 model Place {
@@ -582,4 +583,159 @@ model BusinessIdentify {
   createdAt   DateTime     @default(now())
 
   @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Site recordings: what visitors do on a customer's landing page or website. The team creates a data store for a
+// customer, which gets a public key (ds_...). The customer's site loads @thrive/recorder with that key, and the
+// recorder sends sessions, interaction events and rrweb recording chunks to POST /v1/collect/:key.
+// ---------------------------------------------------------------------------------------------------------------
+
+enum DataStoreStatus {
+  active
+  /// Batches are refused with 403 store_paused, and the recorder stops for that page view.
+  paused
+}
+
+/// One customer site (or group of sites) that sends recordings to Thrive.
+model DataStore {
+  id             String          @id @default(cuid())
+  /// Public ID put in the site's code, like ds_8f2k1m9q4x7w. Not a secret: allowedDomains is what limits who can send.
+  key            String          @unique
+  name           String
+  /// The Thrive customer this store belongs to. Null for sites that aren't a customer's, like Thrive's own.
+  businessId     String?
+  business       Business?       @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  /// Hostnames allowed to send, like "tacoloco.com" (also covers www. and other subdomains). Empty: any site.
+  allowedDomains String[]
+  status         DataStoreStatus @default(active)
+  /// Share of new visitor sessions that get a screen recording, 0 to 100. Events are always kept.
+  sampleRate     Int             @default(100)
+  /// The team member who made it
+  createdBy      String
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  sessions SiteSession[]
+
+  @@index([businessId])
+}
+
+enum SiteDevice {
+  desktop
+  tablet
+  mobile
+}
+
+/// One visit: from the first page view until 30 minutes without activity. Counters are kept up to date on every batch.
+model SiteSession {
+  id             String     @id @default(cuid())
+  dataStoreId    String
+  dataStore      DataStore  @relation(fields: [dataStoreId], references: [id], onDelete: Cascade)
+  /// The recorder's own id for the session (random, made in the browser)
+  clientId       String
+  /// Random id kept in the visitor's browser, to tell returning visitors apart. Never an email or name.
+  visitorId      String
+  startedAt      DateTime
+  lastSeenAt     DateTime
+  /// Full URL of the first page, without the hash
+  entryUrl       String
+  referrer       String?
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
+  utmContent     String?
+  utmTerm        String?
+  /// Set when the visit came from an ad click: "meta" (fbclid) or "google" (gclid)
+  adClickSource  String?
+  /// The fbclid or gclid itself, to match the visit to the ad
+  adClickId      String?
+  device         SiteDevice @default(desktop)
+  browser        String?
+  os             String?
+  viewportWidth  Int?
+  viewportHeight Int?
+  /// Browser language, like "en-US"
+  language       String?
+  /// IANA time zone, like "America/Chicago"
+  timezone       String?
+  /// ISO 3166 country from the edge's geo header. The IP address itself is never stored.
+  country        String?
+  pageViews      Int        @default(0)
+  clicks         Int        @default(0)
+  /// Three or more clicks in the same spot within a second: a sign something looked clickable and wasn't
+  rageClicks     Int        @default(0)
+  errors         Int        @default(0)
+  /// Deepest scroll on any page, 0 to 100
+  maxScrollPct   Int        @default(0)
+  /// Custom events the site marked as conversions, like an order or a call tap
+  conversions    Int        @default(0)
+  /// Whether this visit was picked for a screen recording (see DataStore.sampleRate)
+  recorded       Boolean    @default(false)
+  /// Compressed size of all its recording chunks
+  recordingBytes Int        @default(0)
+  createdAt      DateTime   @default(now())
+
+  events SiteEvent[]
+  chunks RecordingChunk[]
+
+  @@unique([dataStoreId, clientId])
+  @@index([dataStoreId, startedAt])
+  @@index([dataStoreId, visitorId])
+}
+
+enum SiteEventType {
+  page_view
+  click
+  rage_click
+  scroll
+  form_submit
+  custom
+  error
+}
+
+/// Something a visitor did, in a shape that can be counted and filtered without replaying the recording.
+model SiteEvent {
+  id         String        @id @default(cuid())
+  sessionId  String
+  session    SiteSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type       SiteEventType
+  at         DateTime
+  /// Path and query of the page it happened on, like "/menu?item=3"
+  path       String
+  /// page_view: the page title. custom: the event name, like "order_click". form_submit: the form's id or name. error: the message.
+  name       String?
+  /// click, rage_click, form_submit: a CSS selector for the element, like "a#order-online"
+  target     String?
+  /// click: the element's visible text, cut to 80 characters. Never read from inputs.
+  text       String?
+  /// click: position in the page, in CSS pixels
+  x          Int?
+  y          Int?
+  /// scroll: depth reached, 0 to 100
+  value      Int?
+  /// custom: whether the site marked it as a conversion
+  conversion Boolean       @default(false)
+  /// custom: small key/value details the site sent; error: the source and line
+  props      Json?
+
+  @@index([sessionId, at])
+  @@index([type, name])
+}
+
+/// A slice of a session's rrweb screen recording, gzipped JSON. Played back in order of seq.
+model RecordingChunk {
+  id         String      @id @default(cuid())
+  sessionId  String
+  session    SiteSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// Order within the session, from 0. A repeated seq (a retried batch) is ignored.
+  seq        Int
+  /// Times of its first and last rrweb event
+  startedAt  DateTime
+  endedAt    DateTime
+  eventCount Int
+  bytes      Int
+  data       Bytes
+
+  @@unique([sessionId, seq])
 }

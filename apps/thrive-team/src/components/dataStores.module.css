@@ -1,0 +1,176 @@
+/* Data stores and visits. Layout and tables come from team.module.css; this adds only what's new here. */
+
+.stores {
+  min-width: 960px;
+}
+.visits {
+  min-width: 1000px;
+}
+.timeline {
+  min-width: 760px;
+}
+
+.keySmall {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.pillOn,
+.pillOff {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pillOn {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.pillOff {
+  background: var(--chip);
+  color: var(--ink-muted);
+}
+
+.keyRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.key {
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--paper);
+  font-family: var(--mono);
+  font-size: 14px;
+}
+
+.codeBox {
+  position: relative;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.codeBox pre {
+  margin: 0;
+  padding: 16px 20px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+}
+.codeBox > button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.wideDialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.textarea {
+  min-height: 84px;
+  padding-top: 10px;
+  resize: vertical;
+  font-family: inherit;
+}
+.select {
+  appearance: auto;
+}
+.hint {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+.picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.results {
+  margin: 4px 0 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.results li {
+  font-size: 14px;
+}
+.results li.muted,
+.results li:not(:has(button)) {
+  padding: 8px;
+}
+.results button {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.results button:hover,
+.results button:focus-visible {
+  background: var(--chip);
+  outline: none;
+}
+
+.entry {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.playerTools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.player {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+  min-height: 200px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.player :global(.replayer-wrapper) {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.conv {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 11px;
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
