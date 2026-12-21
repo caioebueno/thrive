@@ -69,7 +69,7 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
     if (attempt > IDENTIFY_TRIES) {
       throw new ApiError(409, "no_tries_left", "We couldn’t find your business. Someone from Thrive can help you finish.");
     }
-    const row = await biz.createIdentify(userId, { name: body.name, description: body.description, city: body.city, attempt });
+    const row = await biz.createIdentify(userId, { name: body.name, description: body.description, city: body.city, foundAt: body.found_at, attempt });
     await app.deps.identifies.enqueue(row.id);
     return reply.status(202).send({ identify_id: row.id });
   });
@@ -90,6 +90,7 @@ export const businessRoutes: FastifyPluginAsync = async (app) => {
       name: row.name,
       description: row.description,
       city: row.city,
+      found_at: row.foundAt,
       candidates: running ? [] : row.candidates.map(candidateJson),
     };
   });

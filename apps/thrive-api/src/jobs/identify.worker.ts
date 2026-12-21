@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { BusinessStore, IdentifyCandidate } from "../lib/businessStore.js";
 import { mentionsBusiness } from "../lib/channels.js";
-import { logoFromPage, scoreCandidate, type BusinessIdentifier, type FacebookPictureFinder, type ReportedBusiness } from "../lib/identify.js";
+import { logoFromPage, matchesOwnerLinks, ownerLinks, scoreCandidate, type BusinessIdentifier, type FacebookPictureFinder, type ReportedBusiness } from "../lib/identify.js";
 import { costMicros } from "../lib/placeSearch.js";
 import type { PageFetcher } from "../lib/safeFetch.js";
 
@@ -43,7 +43,8 @@ export async function runIdentify(deps: IdentifyDeps, identifyId: string): Promi
       if (prev.id !== row.id && prev.rejectedAt) for (const c of prev.candidates) exclude.push({ name: c.name, website: c.website, city: c.city });
     }
 
-    const result = await deps.identifier.identify({ name: row.name, description: row.description, city: row.city, exclude });
+    const result = await deps.identifier.identify({ name: row.name, description: row.description, city: row.city, foundAt: row.foundAt, exclude });
+    const links = ownerLinks(row.foundAt);
     usage = result.usage;
     const checked = await Promise.all(
       result.businesses.map(async (b) => {
@@ -54,6 +55,8 @@ export async function runIdentify(deps: IdentifyDeps, identifyId: string): Promi
     );
     const candidates: IdentifyCandidate[] = [];
     for (const b of checked) {
+      // A website or profile the owner named counts as one more source that backs the match up.
+      if (matchesOwnerLinks(b, links)) b.evidence.push({ source: "owner", url: null, matched: ["website"] });
       const confidence = scoreCandidate({ name: row.name, city: row.city }, b);
       if (confidence === "low") continue;
       if (exclude.some((e) => e.name === b.name && e.website === b.website && e.city === b.city)) continue;
