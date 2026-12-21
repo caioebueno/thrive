@@ -41,6 +41,9 @@ export function TopBar({ email, environment }: { email?: string | null; environm
             Journal to review
             {toReview ? <span className={r.navCount}>{toReview}</span> : null}
           </Link>
+          <Link href="/data-stores" aria-current={path.startsWith("/data-stores") ? "page" : undefined}>
+            Data stores
+          </Link>
         </nav>
       )}
       {email && (

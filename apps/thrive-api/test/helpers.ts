@@ -37,6 +37,8 @@ import type { ReadOptions, SocialSource } from "../src/lib/scrapeCreators.js";
 import { ScrapeError } from "../src/lib/scrapeCreators.js";
 import { accountKey, type SocialAccountRef, type SocialProfile } from "../src/lib/social.js";
 import type { SocialAccountRow, SocialReadRecord } from "../src/lib/gather.js";
+import { packChunk, type DataStoreRecord, type SiteEventRecord, type SiteSessionRecord, type SiteStore } from "../src/lib/siteStore.js";
+import { SESSION_RECORDING_CAP_BYTES } from "../src/lib/sites.js";
 
 export const SECRET = "test-session-secret-at-least-32-chars-long";
 export const WEB = "https://web.test";
@@ -1032,6 +1034,7 @@ export async function testApp(
   const planRuns = memoryPlanRunStore(biz, clock);
   const agents = fakeAgentModel();
   const journal = memoryJournalStore(clock);
+  const sites = memorySiteStore(biz);
   const planRunQueue = inlinePlanRunQueue({ runs: planRuns.store, business: biz.store, gather: gather.store, journal: journal.store, model: agents.model, now: clock });
   const setupQueue = inlineSetupQueue({
     setup: setup.store,
@@ -1089,6 +1092,7 @@ export async function testApp(
       planRuns: planRuns.store,
       planRunQueue,
       journal: journal.store,
+      sites: sites.store,
       ...depOverrides,
     },
   });
@@ -1112,6 +1116,7 @@ export async function testApp(
     planRuns,
     agents,
     journal,
+    sites,
     setup: setup.rows,
     gather,
     factReader: facts.state,
@@ -1139,4 +1144,110 @@ export function tokenFrom(link: string): string {
 export function cookieFrom(setCookie: string | string[] | undefined): string {
   const first = Array.isArray(setCookie) ? setCookie[0] : setCookie;
   return (first ?? "").split(";")[0] ?? "";
+}
+
+/** In-memory SiteStore with the same rules as the Prisma one. */
+export function memorySiteStore(biz: ReturnType<typeof memoryBusinessStore>) {
+  const stores: DataStoreRecord[] = [];
+  const sessions: SiteSessionRecord[] = [];
+  const events = new Map<string, SiteEventRecord[]>();
+  const chunks = new Map<string, { seq: number; data: Buffer }[]>();
+  let seq = 0;
+  const businessName = async (id: string | null) => {
+    if (!id) return null;
+    for (const u of biz.businesses.values()) if (u.id === id) return u.name;
+    return null;
+  };
+  const store: SiteStore = {
+    async createStore(input) {
+      const t = new Date();
+      const s: DataStoreRecord = { id: `ds${++seq}`, ...input, businessName: await businessName(input.businessId), status: "active", createdAt: t, updatedAt: t };
+      stores.unshift(s);
+      return { ...s };
+    },
+    async updateStore(id, patch) {
+      const s = stores.find((x) => x.id === id);
+      if (!s) return null;
+      Object.assign(s, patch);
+      if (patch.businessId !== undefined) s.businessName = await businessName(patch.businessId);
+      return { ...s };
+    },
+    async getStore(id) {
+      const s = stores.find((x) => x.id === id);
+      return s ? { ...s } : null;
+    },
+    async findByKey(key) {
+      const s = stores.find((x) => x.key === key);
+      return s ? { ...s } : null;
+    },
+    async listStores(now) {
+      const since = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+      return stores.map((s) => {
+        const mine = sessions.filter((x) => x.dataStoreId === s.id);
+        const last = mine.map((x) => x.lastSeenAt).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+        return { ...s, sessions7d: mine.filter((x) => x.startedAt.getTime() >= since).length, lastSeenAt: last };
+      });
+    },
+    async businessExists(id) {
+      const name = await businessName(id);
+      return name === null ? null : { name };
+    },
+    async listSessions(storeId, { skip, take }) {
+      return sessions
+        .filter((x) => x.dataStoreId === storeId)
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .slice(skip, skip + take);
+    },
+    async getSession(storeId, sessionId) {
+      const s = sessions.find((x) => x.id === sessionId && x.dataStoreId === storeId);
+      return s ? { session: { ...s }, events: [...(events.get(s.id) ?? [])].sort((a, b) => a.at.getTime() - b.at.getTime()) } : null;
+    },
+    async recordingChunks(sessionId) {
+      return [...(chunks.get(sessionId) ?? [])].sort((a, b) => a.seq - b.seq).map((c) => c.data);
+    },
+    async recordBatch({ storeId, session: si, sampleRate, events: evs, counts, recording, now, random }) {
+      let s = sessions.find((x) => x.dataStoreId === storeId && x.clientId === si.clientId);
+      if (!s) {
+        s = {
+          id: `ss${++seq}`, dataStoreId: storeId, clientId: si.clientId, visitorId: si.visitorId, startedAt: si.startedAt, lastSeenAt: now,
+          entryUrl: si.entryUrl, referrer: si.referrer, attribution: si.attribution, device: si.device.device, browser: si.device.browser,
+          os: si.device.os, viewportWidth: si.viewportWidth, viewportHeight: si.viewportHeight, language: si.language, timezone: si.timezone,
+          country: si.country, pageViews: 0, clicks: 0, rageClicks: 0, errors: 0, maxScrollPct: 0, conversions: 0,
+          recorded: random() * 100 < sampleRate, recordingBytes: 0,
+        };
+        sessions.push(s);
+      }
+      const list = events.get(s.id) ?? [];
+      for (const e of evs) {
+        list.push({
+          id: `se${++seq}`, type: e.type, at: new Date(e.at), path: e.path,
+          name: "name" in e ? (e.name ?? null) : null, target: "target" in e ? (e.target ?? null) : null,
+          text: "text" in e ? (e.text ?? null) : null, x: "x" in e ? (e.x ?? null) : null, y: "y" in e ? (e.y ?? null) : null,
+          value: "value" in e ? e.value : null, conversion: e.type === "custom" ? Boolean(e.conversion) : false,
+          props: "props" in e ? (e.props ?? null) : null,
+        });
+      }
+      events.set(s.id, list);
+      let record = s.recorded && s.recordingBytes < SESSION_RECORDING_CAP_BYTES;
+      if (record && recording) {
+        const c = packChunk(recording.events);
+        const mine = chunks.get(s.id) ?? [];
+        if (s.recordingBytes + c.data.length > SESSION_RECORDING_CAP_BYTES) record = false;
+        else if (!mine.some((x) => x.seq === recording.seq)) {
+          mine.push({ seq: recording.seq, data: c.data });
+          s.recordingBytes += c.data.length;
+        }
+        chunks.set(s.id, mine);
+      }
+      s.lastSeenAt = now;
+      s.pageViews += counts.pageViews;
+      s.clicks += counts.clicks;
+      s.rageClicks += counts.rageClicks;
+      s.errors += counts.errors;
+      s.conversions += counts.conversions;
+      s.maxScrollPct = Math.max(s.maxScrollPct, counts.maxScrollPct);
+      return { sessionId: s.id, record };
+    },
+  };
+  return { store, stores, sessions, events, chunks };
 }

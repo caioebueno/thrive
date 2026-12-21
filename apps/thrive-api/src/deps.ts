@@ -15,6 +15,7 @@ import type { SocialReadQueue } from "./jobs/socialRead.worker.js";
 import type { PlanRunQueue } from "./agents/planRun.js";
 import type { PlanRunStore } from "./agents/planStore.js";
 import type { JournalStore } from "./journal/store.js";
+import type { SiteStore } from "./lib/siteStore.js";
 
 /** What the routes need from the outside world. server.ts builds the real ones; tests pass fakes. */
 export interface AppDeps {
@@ -56,7 +57,11 @@ export interface AppDeps {
   planRunQueue: PlanRunQueue;
   /** The owner's journal: entries and their For you actions. */
   journal: JournalStore;
+  /** Data stores and the visits, events and screen recordings customer sites send them. */
+  sites: SiteStore;
   now?: () => Date;
+  /** 0 ≤ n < 1. Tests pin it to decide which visits get recorded. */
+  random?: () => number;
 }
 
 declare module "fastify" {
